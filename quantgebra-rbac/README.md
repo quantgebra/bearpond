@@ -7,7 +7,7 @@ This package builds on `quantgebra-auth`. Authentication identifies the user; th
 ## Development
 
 ```bash
-pip install -e packages/auth -e "packages/rbac[dev]"
+pip install -e quantgebra-auth -e "quantgebra-rbac[dev]"
 python -m pytest tests
 ```
 

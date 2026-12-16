@@ -7,7 +7,7 @@ The host application supplies actor construction and access decisions. This pack
 ## Development
 
 ```bash
-pip install -e packages/auth -e "packages/auth-http[dev]"
+pip install -e quantgebra-auth -e "quantgebra-auth-http[dev]"
 python -m pytest tests
 ```
 

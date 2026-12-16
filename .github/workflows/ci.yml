@@ -27,11 +27,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: packages/*/pyproject.toml
+          cache-dependency-path: |
+            bearpond-*/pyproject.toml
+            quantgebra-*/pyproject.toml
 
       # the packages depend on each other, so install them together
       - name: Install packages
-        run: python -m pip install -e packages/protocol -e packages/server -e packages/client -e "packages/auth[dev]" -e packages/rbac -e packages/auth-http pytest
+        run: python -m pip install -e bearpond-protocol -e bearpond-server -e bearpond-client -e "quantgebra-auth[dev]" -e quantgebra-rbac -e quantgebra-auth-http pytest
 
       - name: Run tests
         run: python -m pytest
@@ -49,16 +51,16 @@ jobs:
       # each package carries its own copy of the license files, so a stale copy would ship the wrong text
       - name: Check license file copies
         run: |
-          for package in protocol server client auth rbac auth-http; do
-            cmp LICENSE "packages/$package/LICENSE"
-            cmp NOTICE "packages/$package/NOTICE"
+          for package in bearpond-protocol bearpond-server bearpond-client quantgebra-auth quantgebra-rbac quantgebra-auth-http; do
+            cmp LICENSE "$package/LICENSE"
+            cmp NOTICE "$package/NOTICE"
           done
 
       - name: Build distributions
         run: |
           python -m pip install build
-          for package in protocol server client auth rbac auth-http; do
-            python -m build --outdir dist "packages/$package"
+          for package in bearpond-protocol bearpond-server bearpond-client quantgebra-auth quantgebra-rbac quantgebra-auth-http; do
+            python -m build --outdir dist "$package"
           done
 
       - uses: actions/upload-artifact@v7

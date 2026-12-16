@@ -15,11 +15,11 @@ REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 RELEASE_NAME: str = "bearpond-server"
 # what the server is made of, with the PostgreSQL driver, so that one release runs on SQLite and on PostgreSQL alike
 PACKAGE_SPECS: list[str] = [
-    "packages/protocol",
-    "packages/auth",
-    "packages/rbac",
-    "packages/auth-http",
-    "packages/server[postgres]",
+    "bearpond-protocol",
+    "quantgebra-auth",
+    "quantgebra-rbac",
+    "quantgebra-auth-http",
+    "bearpond-server[postgres]",
 ]
 LICENSE_NAMES: list[str] = ["LICENSE", "NOTICE"]
 # what the release's Python says about itself, asked of that Python rather than of the one that runs this script
@@ -154,7 +154,7 @@ def build_release(python_path: Path, output_dir: Path) -> Path:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def read_server_version() -> str:
-    pyproject_path: Path = REPO_ROOT / "packages" / "server" / "pyproject.toml"
+    pyproject_path: Path = REPO_ROOT / "bearpond-server" / "pyproject.toml"
     pyproject: dict = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
     return str(pyproject["project"]["version"])
 

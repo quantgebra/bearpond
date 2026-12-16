@@ -86,12 +86,12 @@ bearpond has three core distributions: client, server and the wire protocol they
 
 | Package | PyPI name | What it is |
 |---|---|---|
-| [`packages/client`](packages/client) | `bearpond` | workspace client and CLI: add, rm, commit, pull, revert, status, log |
-| [`packages/server`](packages/server) | `bearpond-server` | FastAPI server, metadata and object stores, web UI, HTTP API, configuration |
-| [`packages/protocol`](packages/protocol) | `bearpond-protocol` | the wire format shared by client and server |
-| [`packages/auth`](packages/auth) | `quantgebra-auth` | local and OIDC authentication, users, login sessions and API keys |
-| [`packages/rbac`](packages/rbac) | `quantgebra-rbac` | roles, user memberships and provider-group mappings |
-| [`packages/auth-http`](packages/auth-http) | `quantgebra-auth-http` | FastAPI session/API-key gates, cookies and OIDC login flows |
+| [`bearpond-client`](bearpond-client) | `bearpond` | workspace client and CLI: add, rm, commit, pull, revert, status, log |
+| [`bearpond-server`](bearpond-server) | `bearpond-server` | FastAPI server, metadata and object stores, web UI, HTTP API, configuration |
+| [`bearpond-protocol`](bearpond-protocol) | `bearpond-protocol` | the wire format shared by client and server |
+| [`quantgebra-auth`](quantgebra-auth) | `quantgebra-auth` | local and OIDC authentication, users, login sessions and API keys |
+| [`quantgebra-rbac`](quantgebra-rbac) | `quantgebra-rbac` | roles, user memberships and provider-group mappings |
+| [`quantgebra-auth-http`](quantgebra-auth-http) | `quantgebra-auth-http` | FastAPI session/API-key gates, cookies and OIDC login flows |
 
 ## How it works
 
@@ -108,21 +108,23 @@ A commit is *content before pointers*: files are streamed directly to the conten
 Layout of this repo:
 
 ```
-packages/
-  protocol/src/bearpond/protocol/  # the wire protocol shared by server and client (bearpond-protocol on PyPI)
-  server/src/bearpond/server/      # FastAPI app, repository, transaction, metadata store, object store, web pages (bearpond-server)
-  client/src/bearpond/client/      # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
-tests/                # pytest suite (domain, API, client end-to-end) — spans the packages
+bearpond-protocol/src/bearpond/protocol/      # the wire protocol shared by server and client (bearpond-protocol on PyPI)
+bearpond-server/src/bearpond/server/          # FastAPI app, repository, transaction, metadata store, object store, web pages (bearpond-server)
+bearpond-client/src/bearpond/client/          # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
+quantgebra-auth/src/quantgebra/auth/          # local and OIDC authentication, users, login sessions, API keys (quantgebra-auth)
+quantgebra-rbac/src/quantgebra/rbac/          # roles, user memberships, provider-group mappings (quantgebra-rbac)
+quantgebra-auth-http/src/quantgebra/auth_http/ # FastAPI session/API-key gates, cookies, OIDC login flows (quantgebra-auth-http)
+tests/                                        # pytest suite (domain, API, client end-to-end) — spans the packages
 ```
 
 ## Development
 
 ```bash
-pip install -e packages/protocol -e "packages/server[dev]" -e "packages/client[dev]" -e "packages/auth[dev]" -e packages/rbac -e packages/auth-http
+pip install -e bearpond-protocol -e "bearpond-server[dev]" -e "bearpond-client[dev]" -e "quantgebra-auth[dev]" -e quantgebra-rbac -e quantgebra-auth-http
 python -m pytest        # domain, API over live HTTP, end-to-end client flows
 ```
 
-The web UI is in `packages/server/src/bearpond/server/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
+The web UI is in `bearpond-server/src/bearpond/server/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
 
 ## Roadmap
 

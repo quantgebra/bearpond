@@ -2,7 +2,7 @@
 
 The client and command-line tool for [bearpond](https://github.com/quantgebra/bearpond), a small transactional data lake: versioned collections of files with atomic commits, content-addressed storage, and verified local mirrors.
 
-`bearpond` talks to a bearpond server over HTTP. It is an independent package that shares only the wire-format types in `bearpond-protocol`; installing it never pulls in any server code. To run a server, install [`bearpond-server`](https://github.com/quantgebra/bearpond/tree/main/packages/server).
+`bearpond` talks to a bearpond server over HTTP. It is an independent package that shares only the wire-format types in `bearpond-protocol`; installing it never pulls in any server code. To run a server, install [`bearpond-server`](https://github.com/quantgebra/bearpond/tree/main/bearpond-server).
 
 Requires Python 3.11+.
 

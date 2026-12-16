@@ -58,13 +58,13 @@ apikey/  API-key records and authentication
 
 Related distributions:
 
-- [`quantgebra-rbac`](../rbac): roles, memberships, and provider-group mappings.
-- [`quantgebra-auth-http`](../auth-http): FastAPI session/API-key gates, cookies, request origins, and OIDC redirects.
+- [`quantgebra-rbac`](../quantgebra-rbac): roles, memberships, and provider-group mappings.
+- [`quantgebra-auth-http`](../quantgebra-auth-http): FastAPI session/API-key gates, cookies, request origins, and OIDC redirects.
 
 ## Development
 
 ```bash
-pip install -e packages/protocol -e "packages/auth[dev]" -e packages/rbac -e packages/auth-http
+pip install -e bearpond-protocol -e "quantgebra-auth[dev]" -e quantgebra-rbac -e quantgebra-auth-http
 python -m pytest tests/quantgebra_auth
 ```
 
