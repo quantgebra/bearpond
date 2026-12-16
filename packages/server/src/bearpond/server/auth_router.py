@@ -6,6 +6,14 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
+from quantgebra.auth.core import auth_error
+from quantgebra.auth.core import login_session_record
+from quantgebra.auth.core import user_record
+from quantgebra.auth.local import local_authentication
+from quantgebra.auth.oidc import oidc_provider
+from quantgebra.auth.oidc import oidc_provider_record
+from quantgebra.auth_http import oidc_login_flow
+from sqlalchemy import orm
 from starlette.status import (
     HTTP_204_NO_CONTENT,
     HTTP_303_SEE_OTHER,
@@ -13,36 +21,25 @@ from starlette.status import (
     HTTP_401_UNAUTHORIZED,
     HTTP_403_FORBIDDEN,
     HTTP_404_NOT_FOUND,
+    HTTP_409_CONFLICT,
     HTTP_429_TOO_MANY_REQUESTS,
-    HTTP_500_INTERNAL_SERVER_ERROR,
 )
 
-from .. import auth_services
-from ..core import auth_config
-from ..core import auth_error
-from ..core import auth_service
-from ..local import local_authentication
-from ..oidc import external_identity
-from ..oidc import oidc_provider
-from ..oidc import oidc_provider_record
-from ..oidc import pending_logins
-from . import auth_gate
-from . import cookies
+from . import auth_services
+from . import server as server_module
+from . import token_auth_gate
 
 logger: logging.Logger = logging.getLogger(__name__)
 
 _LOGIN_FAILED_MESSAGE: str = "Logging in failed. Try again, or ask an administrator."
-
-# what a page for logging in says when a login through a provider did not work; the provider's endpoints send the
-# person back to that page with only one of these codes, so the address can never carry words of anyone else's
+_NOT_STARTED_MESSAGE: str = "The login was not started here, or took too long. Try again."
 LOGIN_FAILURE_MESSAGES: dict[str, str] = {
     "failed": _LOGIN_FAILED_MESSAGE,
-    "expired": "The login was not started here, or took too long. Try again.",
+    "expired": _NOT_STARTED_MESSAGE,
     "cancelled": "The login was cancelled at the provider.",
     "disabled": "This account has been disabled.",
     "unknown_provider": "There is no such login method.",
 }
-
 _STATUS_BY_KIND: dict[str, int] = {
     "invalid_request": HTTP_400_BAD_REQUEST,
     "invalid_credentials": HTTP_401_UNAUTHORIZED,
@@ -52,18 +49,18 @@ _STATUS_BY_KIND: dict[str, int] = {
     "disabled": HTTP_403_FORBIDDEN,
     "forbidden": HTTP_403_FORBIDDEN,
     "unauthenticated": HTTP_401_UNAUTHORIZED,
+    "not_found": HTTP_404_NOT_FOUND,
+    "conflict": HTTP_409_CONFLICT,
 }
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def to_http_exception(error: auth_error.AuthError) -> HTTPException:
-    # what an error of authentication is to the person who made the request
     return HTTPException(_STATUS_BY_KIND.get(error.kind, HTTP_400_BAD_REQUEST), error.message)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def make_safe_next_path(next_path: str) -> str:
-    # where to send a person after they log in, which can only be a path of this service, never another site
     result: str = "/"
     if next_path.startswith("/") and not next_path.startswith("//") and "\\" not in next_path:
         result = next_path
@@ -154,7 +151,7 @@ class MeResponse(BaseModel):
     username: str
     display_name: str
     issuer: str
-    group_names: list[str]
+    role_names: list[str]
     csrf_token: str
 
 
@@ -186,19 +183,15 @@ class AuthRouter:
     def __init__(
         self,
         services_dependency: Callable[..., Iterator[auth_services.AuthServices] | auth_services.AuthServices],
-        gate_provider: Callable[[], auth_gate.AuthGate],
+        gate_provider: Callable[[], token_auth_gate.TokenAuthGate],
         prefix: str = "/auth",
         login_page_path: str | None = None,
+        session_factory: Callable[[], orm.Session] | None = None,
     ) -> None:
-        # the endpoints that people log in and out with; what a page for logging in or choosing a password looks like
-        # is the application's, which calls these; the services of a request are made by a dependency of the
-        # application's, over the session that it owns for the request, and are put where the endpoints find them; the
-        # gate is asked for on every request, so that an application that is configured when it first has something
-        # to do can make this before it is; an application that has a page for logging in names it, and a login
-        # through a provider that does not work sends the person back to it instead of answering with an error
-        self._get_gate: Callable[[], auth_gate.AuthGate] = gate_provider
+        self._get_gate: Callable[[], token_auth_gate.TokenAuthGate] = gate_provider
         self._prefix: str = prefix
         self._login_page_path: str | None = login_page_path
+        self._session_factory: Callable[[], orm.Session] | None = session_factory
 
         def attach_services(
             request: Request,
@@ -219,7 +212,6 @@ class AuthRouter:
 
     # ------------------------------------------------------------------------------------------------------------------
     def get_options(self, request: Request) -> AuthOptions:
-        # how people can log in, for the page that asks them to
         services: auth_services.AuthServices = self._get_services(request)
         provider_options: list[ProviderOption] = []
         for provider_settings in oidc_provider_record.OidcProviderRecord.get_all_settings(services.session):
@@ -227,70 +219,85 @@ class AuthRouter:
                 provider_name=provider_settings.provider_name, label=provider_settings.label
             )
             provider_options.append(option)
-        config: auth_config.AuthConfig = services.auth.config
-        return AuthOptions(mode=config.mode, is_local_enabled=config.is_local_enabled, providers=provider_options)
+        return AuthOptions(
+            mode=services.config.mode,
+            is_local_enabled=services.config.is_local_enabled,
+            providers=provider_options,
+        )
 
     # ------------------------------------------------------------------------------------------------------------------
     def log_in(self, body: LoginBody, request: Request, response: Response) -> MeResponse:
         services: auth_services.AuthServices = self._get_services(request)
         self._get_gate().check_origin(request, services)
+        if not services.config.is_local_enabled:
+            raise HTTPException(HTTP_401_UNAUTHORIZED, "Logging in with an account of this server is not enabled.")
         address: str = request.client.host if request.client is not None else "unknown"
         try:
-            login: auth_service.Login = services.local.login(body.username, body.password, address)
+            login_session: login_session_record.LoginSessionRecord = services.local.login(
+                services.session, body.username, body.password, address
+            )
         except auth_error.AuthError as error:
             raise to_http_exception(error) from error
-
-        cookies.set_session_cookie(response, services.auth.config, self._get_gate().cookie_name, login.token)
-        return self._make_me_response(services, login)
+        self._get_gate().cookie.set(request, response, login_session)
+        return self._make_me_response(services, login_session)
 
     # ------------------------------------------------------------------------------------------------------------------
     def log_out(self, request: Request, response: Response) -> LogoutResponse:
-        # ends the login that the cookie stands for, and says where to send the person to end their login at the
-        # provider too, when there is one
         services: auth_services.AuthServices = self._get_services(request)
         self._get_gate().check_origin(request, services)
-        token: str | None = cookies.get_cookie(request, self._get_gate().cookie_name)
+        token: str | None = self._get_gate().cookie.get_token(request)
         redirect_url: str | None = None
         if token is not None:
-            authenticated: auth_service.AuthenticatedRequest | None = services.auth.authenticate(token)
-            if authenticated is not None:
-                provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
-                    services.session, authenticated.session.provider_name
+            login_session: login_session_record.LoginSessionRecord | None = services.auth.get_login_session_for_token(
+                services.session, token
+            )
+            if login_session is not None:
+                provider_record: oidc_provider_record.OidcProviderRecord | None = (
+                    oidc_provider_record.OidcProviderRecord.get_by_provider_id(
+                        services.session, login_session.provider_id
+                    )
                 )
-                if provider is not None:
-                    redirect_url = provider.get_logout_url(services.auth.config.base_url)
-            services.auth.logout(token)
-
-        cookies.clear_session_cookie(response, services.auth.config, self._get_gate().cookie_name)
+                if provider_record is not None:
+                    provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
+                        services.session, provider_record.provider_name
+                    )
+                    if provider is not None:
+                        redirect_url = provider.get_logout_url(services.config.base_url)
+            services.auth.end_login_session(services.session, token)
+        self._get_gate().cookie.clear(request, response)
         return LogoutResponse(redirect_url=redirect_url)
 
     # ------------------------------------------------------------------------------------------------------------------
     def get_me(self, request: Request) -> MeResponse:
-        found: auth_gate.RequestAuth = self._get_gate().require_login(request, self._get_services(request))
+        found: token_auth_gate.RequestAuth = self._get_gate().require_page_login(request, self._get_services(request))
         csrf_token: str = "" if found.session is None else found.session.csrf_token
         return MeResponse(
             user_id=found.actor.user_id,
             username=found.actor.username,
             display_name=found.actor.display_name,
             issuer=found.actor.issuer,
-            group_names=found.actor.group_names,
+            role_names=found.actor.role_names,
             csrf_token=csrf_token,
         )
 
     # ------------------------------------------------------------------------------------------------------------------
     def change_password(self, body: ChangePasswordBody, request: Request) -> None:
         services: auth_services.AuthServices = self._get_services(request)
-        found: auth_gate.RequestAuth = self._get_gate().require_login(request, services)
+        found: token_auth_gate.RequestAuth = self._get_gate().require_page_login(request, services)
         if found.session is None:
             raise HTTPException(HTTP_400_BAD_REQUEST, "There is no login to change the password of.")
         try:
-            services.local.change_password(found.actor, found.session, body.current_password, body.new_password)
+            services.local.change_password(
+                services.session, found.session, body.current_password, body.new_password
+            )
         except auth_error.AuthError as error:
             raise to_http_exception(error) from error
 
     # ------------------------------------------------------------------------------------------------------------------
     def get_invite(self, token: str, request: Request) -> local_authentication.InviteInfo:
-        info: local_authentication.InviteInfo | None = self._get_services(request).local.get_invite_info(token)
+        info: local_authentication.InviteInfo | None = self._get_services(request).local.get_invite_info(
+            self._get_services(request).session, token
+        )
         if info is None:
             raise HTTPException(HTTP_404_NOT_FOUND, "This link has been used, has expired, or is not right.")
         return info
@@ -300,115 +307,89 @@ class AuthRouter:
         services: auth_services.AuthServices = self._get_services(request)
         self._get_gate().check_origin(request, services)
         try:
-            login: auth_service.Login = services.local.accept_invite(token, body.password)
+            login_session: login_session_record.LoginSessionRecord = services.local.accept_invite(
+                services.session, token, body.password
+            )
         except auth_error.AuthError as error:
             raise to_http_exception(error) from error
-
-        cookies.set_session_cookie(response, services.auth.config, self._get_gate().cookie_name, login.token)
-        return self._make_me_response(services, login)
+        self._get_gate().cookie.set(request, response, login_session)
+        return self._make_me_response(services, login_session)
 
     # ------------------------------------------------------------------------------------------------------------------
     def begin_oidc_login(
         self, provider_name: str, request: Request, next_path: str = Query("/", alias="next")
     ) -> RedirectResponse:
-        # sends the person to the provider, and remembers what ties their coming back to this login
         services: auth_services.AuthServices = self._get_services(request)
         safe_next_path: str = make_safe_next_path(next_path)
-        provider: oidc_provider.OidcProvider | None = services.providers.find_provider(services.session, provider_name)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
         response: RedirectResponse
-        if provider is not None:
-            try:
-                start: oidc_provider.LoginStart = provider.begin(self._get_callback_address(services, provider_name))
-                services.pending_logins.add_started(provider_name, start.pending, safe_next_path)
-                response = RedirectResponse(start.url, status_code=HTTP_303_SEE_OTHER)
-            except (oidc_provider.OidcLoginError, auth_error.AuthError) as error:
-                logger.error(f"could not start a login through the provider {provider_name}: {error}")
-                response = self._refuse_login(HTTP_400_BAD_REQUEST, "failed", safe_next_path, error)
-        else:
-            response = self._refuse_login(HTTP_404_NOT_FOUND, "unknown_provider", safe_next_path, None)
+        try:
+            provider_url: str | None = flow.begin(request, provider_name, safe_next_path)
+            if provider_url is not None:
+                response = RedirectResponse(provider_url, status_code=HTTP_303_SEE_OTHER)
+            else:
+                response = self._refuse_login(HTTP_404_NOT_FOUND, "unknown_provider", safe_next_path, None)
+        except (oidc_provider.OidcLoginError, auth_error.AuthError) as error:
+            logger.error(f"could not start a login through the provider {provider_name}: {error}")
+            response = self._refuse_login(HTTP_400_BAD_REQUEST, "failed", safe_next_path, error)
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def finish_oidc_login(self, provider_name: str, request: Request) -> RedirectResponse:
-        # where the provider sends the person back to; the login must be one that this service started, for this
-        # provider, and the provider's proof must check out; what the provider said is only logged, not shown
         services: auth_services.AuthServices = self._get_services(request)
-        provider: oidc_provider.OidcProvider | None = services.providers.find_provider(services.session, provider_name)
-        started: pending_logins.StartedLogin | None = services.pending_logins.take_started(
-            request.query_params.get("state", "")
-        )
-        response: RedirectResponse
-        if started is None:
-            response = self._refuse_login(HTTP_400_BAD_REQUEST, "expired", "/", None)
-        elif provider is None or started.provider_name != provider_name:
-            response = self._refuse_login(HTTP_400_BAD_REQUEST, "expired", started.next_path, None)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
+        response: RedirectResponse = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
+        outcome: oidc_login_flow.OidcLoginOutcome = flow.finish(request, response, provider_name)
+        if outcome.kind == "logged-in":
+            response.headers["location"] = outcome.next_path or "/"
         else:
-            response = self._finish_started_login(services, provider, started, request)
+            failure_code: str = "expired" if outcome.message == _NOT_STARTED_MESSAGE else "failed"
+            if request.query_params.get("error") == "access_denied":
+                failure_code = "cancelled"
+            response = self._refuse_login(
+                HTTP_400_BAD_REQUEST, failure_code, outcome.next_path or "/", None
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def _get_services(self, request: Request) -> auth_services.AuthServices:
-        # the services that the dependency of the router made for this request
         services: auth_services.AuthServices = request.state.auth_services
         return services
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _get_callback_address(self, services: auth_services.AuthServices, provider_name: str) -> str:
-        # the address that the provider sends people back to, which is the one that is registered with it
-        base_url: str = services.auth.config.base_url.rstrip("/")
-        return f"{base_url}{self._prefix}/oidc/{provider_name}/callback"
+    def _make_oidc_flow(self, services: auth_services.AuthServices) -> oidc_login_flow.OidcLoginFlow:
+        session_factory: Callable[[], orm.Session] = self._session_factory or server_module.get_server().auth.make_session
+        result: oidc_login_flow.OidcLoginFlow = oidc_login_flow.OidcLoginFlow(
+            providers=services.providers,
+            oidc=services.oidc,
+            cookie=self._get_gate().cookie,
+            base_path=f"{self._prefix}/oidc",
+            session_factory=session_factory,
+        )
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
     def _refuse_login(
         self, status_code: int, failure_code: str, next_path: str, error: Exception | None
     ) -> RedirectResponse:
-        # a login through a provider that did not work: the person is sent back to the application's page for logging
-        # in, which says what went wrong, or, for an application with no such page, the request fails
         if self._login_page_path is None:
             raise HTTPException(status_code, LOGIN_FAILURE_MESSAGES[failure_code]) from error
         location: str = f"{self._login_page_path}?error={failure_code}&next={quote(next_path, safe='/')}"
         return RedirectResponse(location, status_code=HTTP_303_SEE_OTHER)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _finish_started_login(
-        self,
-        services: auth_services.AuthServices,
-        provider: oidc_provider.OidcProvider,
-        started: pending_logins.StartedLogin,
-        request: Request,
-    ) -> RedirectResponse:
-        # the provider's proof is checked and the person logged in; when that fails, nothing of it is kept
-        provider_name: str = provider.settings.provider_name
-        response: RedirectResponse
-        try:
-            callback_url: str = f"{self._get_callback_address(services, provider_name)}?{request.url.query}"
-            identity: external_identity.ExternalIdentity = provider.finish(callback_url, started.pending)
-            login: auth_service.Login = services.oidc.login(provider.settings, identity)
-            response = RedirectResponse(started.next_path, status_code=HTTP_303_SEE_OTHER)
-            cookies.set_session_cookie(response, services.auth.config, self._get_gate().cookie_name, login.token)
-        except auth_error.AuthError as error:
-            services.session.rollback()
-            failure_code: str = "disabled" if error.kind == "disabled" else "failed"
-            status_code: int = _STATUS_BY_KIND.get(error.kind, HTTP_400_BAD_REQUEST)
-            response = self._refuse_login(status_code, failure_code, started.next_path, error)
-        except oidc_provider.OidcLoginError as error:
-            logger.error(f"logging in through the provider {provider_name} failed: {error}")
-            services.session.rollback()
-            is_cancelled: bool = request.query_params.get("error") == "access_denied"
-            failure_code = "cancelled" if is_cancelled else "failed"
-            response = self._refuse_login(HTTP_400_BAD_REQUEST, failure_code, started.next_path, error)
-        return response
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def _make_me_response(self, services: auth_services.AuthServices, login: auth_service.Login) -> MeResponse:
-        authenticated: auth_service.AuthenticatedRequest | None = services.auth.authenticate(login.token)
-        if authenticated is None:
-            raise HTTPException(HTTP_500_INTERNAL_SERVER_ERROR, "The login that was just made cannot be used.")
+    def _make_me_response(
+        self, services: auth_services.AuthServices, login_session: login_session_record.LoginSessionRecord
+    ) -> MeResponse:
+        user: user_record.UserRecord | None = login_session.get_user(services.session)
+        if user is None:
+            raise HTTPException(HTTP_401_UNAUTHORIZED, "The login that was just made cannot be used.")
+        request_actor = services.make_actor_of_login(services.session, user, login_session)
         return MeResponse(
-            user_id=authenticated.actor.user_id,
-            username=authenticated.actor.username,
-            display_name=authenticated.actor.display_name,
-            issuer=authenticated.actor.issuer,
-            group_names=authenticated.actor.group_names,
-            csrf_token=login.session.csrf_token,
+            user_id=user.user_id,
+            username=user.username,
+            display_name=user.display_name,
+            issuer=user.issuer,
+            role_names=request_actor.role_names,
+            csrf_token=login_session.csrf_token,
         )

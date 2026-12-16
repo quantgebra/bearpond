@@ -91,7 +91,7 @@ def test_05_the_person_who_runs_the_server_makes_links_with_the_auth_command(
     first_exit_code: int = cli.cmd_auth(argparse.Namespace(config_dir=config_dir, auth_args=["first-administrator"]))
     first_printed: str = capsys.readouterr().out
     invite_exit_code: int = cli.cmd_auth(
-        argparse.Namespace(config_dir=config_dir, auth_args=["create-invite", "carol", "--group", "viewers"])
+        argparse.Namespace(config_dir=config_dir, auth_args=["create-invite", "carol"])
     )
     invite_printed: str = capsys.readouterr().out
     unknown_exit_code: int = cli.cmd_auth(argparse.Namespace(config_dir=config_dir, auth_args=["reset-link", "nobody"]))

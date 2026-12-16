@@ -22,7 +22,7 @@
 {% endif %}
 <section class="panel">
     <h2>Using a key</h2>
-    <p class="muted">A key acts as the user it was made for, with the groups that an administrator gave that user. Give it to the command line in <code>BEARPOND_TOKEN</code> or <code>--token</code>, or send it in the <code>Authorization</code> header. Revoke it here at once if it leaks.</p>
+    <p class="muted">A key acts as the user it was made for, with the roles that an administrator gave that user. Give it to the command line in <code>BEARPOND_TOKEN</code> or <code>--token</code>, or send it in the <code>Authorization</code> header. Revoke it here at once if it leaks.</p>
     <pre class="code-block">export BEARPOND_TOKEN=bp_…
 bearpond clone {{ page.base_url }}/REPO
 
@@ -64,7 +64,7 @@ curl -H "Authorization: Bearer bp_…" {{ page.base_url }}/repos</pre>
         <label class="field"><span>User name</span><input name="username" required pattern="[a-z0-9][a-z0-9._\-]+" placeholder="ci"></label>
         <label class="field"><span>Name to show</span><input name="display_name" placeholder="Nightly ETL"></label>
         <fieldset class="field">
-            <legend>Groups</legend>
+            <legend>Roles</legend>
             <div class="checks">
                 {% for option in page.group_options %}
                 <label class="check"><input type="checkbox" name="groups" value="{{ option.group_name }}">{{ option.group_name }}</label>

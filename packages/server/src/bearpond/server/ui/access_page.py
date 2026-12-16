@@ -6,21 +6,24 @@ import pydantic
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
-from quantgebra.auth.core import auth_config
 from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import auth_settings_service
-from quantgebra.auth.core import grant
-from quantgebra.auth.core import grant_rule
-from quantgebra.auth.core import group_record
-from quantgebra.auth.core import permission_definition
-from quantgebra.auth.http import auth_gate
+from quantgebra.auth.oidc import oidc_provider_record
 from quantgebra.auth.oidc import oidc_provider_settings
 from quantgebra.auth.oidc import oidc_settings
+from quantgebra.rbac import role_mapping_record
+from quantgebra.rbac import role_record
+from sqlalchemy import orm
 from starlette.status import HTTP_303_SEE_OTHER
 
+from .. import auth_config
+from .. import auth_services
+from .. import auth_settings_service
 from .. import server as server_module
 from .. import server_auth
+from .. import token_auth_gate
+from ..permissions import grant
+from ..permissions import grant_rule
+from ..permissions import permission_definition
 from ..api import dependencies
 from . import page_renderer
 from . import page_resource
@@ -31,6 +34,20 @@ _LOGOUT_LABELS: dict[str, str] = {
     "standard": "Yes, the standard way",
     "auth0": "Yes, the way of Auth0",
 }
+
+
+# ======================================================================================================================
+class ProviderView(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    settings: oidc_provider_settings.OidcProviderSettings
+    is_secret_present: bool
 
 
 # ======================================================================================================================
@@ -294,10 +311,13 @@ class AccessPage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_access(
-        self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
+        self,
+        request: Request,
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        found: auth_gate.RequestAuth = self._require_administrator(request, services)
-        return self._send_access(services, found, None, None, 200)
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        return self._send_access(services, session, found, None, None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
     def update_settings(
@@ -307,22 +327,23 @@ class AccessPage(page_resource.PageResource):
         session_duration_minutes: int = Form(480),
         is_local_enabled: bool = Form(False),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # how long a login lasts, and whether people log in with accounts of this server; settings that would leave
         # nobody able to administer are refused
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         settings: auth_config.StoredAuthSettings = auth_config.StoredAuthSettings(
             session_duration_minutes=session_duration_minutes, is_local_enabled=is_local_enabled
         )
         return self._run_then_show_access(
-            services, found, lambda: services.settings.update_settings(found.actor, settings)
+            services, session, found, lambda: services.settings.update_settings(session, settings)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_new_provider(
         self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
     ) -> Response:
-        found: auth_gate.RequestAuth = self._require_administrator(request, services)
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
         form: ProviderFormModel = AccessPage.make_provider_form(None, False, self._get_csrf_token(found), None)
         return self._send_provider_form(services, found, form, 200)
 
@@ -347,7 +368,7 @@ class AccessPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         # a provider that people can log in through, with the secret that it gave this server
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         form: ProviderFormModel = ProviderFormModel(
             is_new=True,
             action_path=f"{_ACCESS_PATH}/providers",
@@ -377,8 +398,8 @@ class AccessPage(page_resource.PageResource):
         provider_name: str,
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        found: auth_gate.RequestAuth = self._require_administrator(request, services)
-        view: oidc_settings.ProviderView = self._require_provider_view(services, found, provider_name)
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        view: ProviderView = self._require_provider_view(services, found, provider_name)
         form: ProviderFormModel = AccessPage.make_provider_form(
             view.settings, view.is_secret_present, self._get_csrf_token(found), None
         )
@@ -405,8 +426,8 @@ class AccessPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         # changes a provider; its secret is only changed when a new one is typed
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        view: oidc_settings.ProviderView = self._require_provider_view(services, found, provider_name)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        view: ProviderView = self._require_provider_view(services, found, provider_name)
         form: ProviderFormModel = ProviderFormModel(
             is_new=False,
             action_path=make_provider_path(provider_name),
@@ -436,20 +457,23 @@ class AccessPage(page_resource.PageResource):
         provider_name: str,
         csrf_token: str = Form("", alias="_csrf"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # tries the provider with what is entered for it, and says whether it can be used or what went wrong
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         response: Response
         try:
-            check: oidc_settings.ProviderCheck = services.oidc_settings.check_provider(found.actor, provider_name)
+            check: oidc_settings.ProviderCheck = services.oidc_settings.check_provider(session, provider_name)
             if check.has_worked:
-                response = self._send_access(services, found, f"{provider_name}: {check.message}", None, 200)
+                response = self._send_access(services, session, found, f"{provider_name}: {check.message}", None, 200)
             else:
                 error_message: str = f"{provider_name} could not be used: {check.message}"
-                response = self._send_access(services, found, None, error_message, 400)
+                response = self._send_access(services, session, found, None, error_message, 400)
         except auth_error.AuthError as error:
             services.session.rollback()
-            response = self._send_access(services, found, None, error.message, page_resource.get_status_code(error))
+            response = self._send_access(
+                services, session, found, None, error.message, page_resource.get_status_code(error)
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -459,11 +483,12 @@ class AccessPage(page_resource.PageResource):
         provider_name: str,
         csrf_token: str = Form("", alias="_csrf"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # removes the provider with its secret, its mappings and the groups that it sent
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         return self._run_then_show_access(
-            services, found, lambda: services.oidc_settings.remove_provider(found.actor, provider_name)
+            services, session, found, lambda: self._remove_provider(services, provider_name)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -475,9 +500,10 @@ class AccessPage(page_resource.PageResource):
         permission_name: str = Form(""),
         repo_name: str = Form(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # gives a group a permission, for every repository or for one; the grant joins the group's rule, or starts it
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         new_grant: grant.Grant = grant.Grant(permission=permission_name)
         if repo_name:
             new_grant = grant.Grant(
@@ -487,20 +513,20 @@ class AccessPage(page_resource.PageResource):
         def add() -> None:
             rules: list[grant_rule.GrantRule] = []
             is_added: bool = False
-            for rule in services.auth.config.rules:
+            for rule in services.config.rules:
                 grants: list[grant.Grant] = list(rule.grants)
-                if rule.group_name == group_name:
+                if rule.role_name == group_name:
                     if new_grant in grants:
                         raise auth_error.AuthError("invalid_request", f"The group {group_name} has that already.")
                     else:
                         grants.append(new_grant)
                         is_added = True
-                rules.append(grant_rule.GrantRule(group_name=rule.group_name, grants=grants))
+                rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
             if not is_added:
-                rules.append(grant_rule.GrantRule(group_name=group_name, grants=[new_grant]))
-            services.settings.replace_rules(found.actor, rules)
+                rules.append(grant_rule.GrantRule(role_name=group_name, grants=[new_grant]))
+            services.settings.replace_rules(session, rules)
 
-        return self._run_then_show_access(services, found, add)
+        return self._run_then_show_access(services, session, found, add)
 
     # ------------------------------------------------------------------------------------------------------------------
     def remove_grant(
@@ -510,36 +536,38 @@ class AccessPage(page_resource.PageResource):
         rule_index: int = Form(-1),
         grant_index: int = Form(-1),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # takes one grant away from a group; a rule that is left with none goes; refused when nobody could administer
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
 
         def remove() -> None:
             rules: list[grant_rule.GrantRule] = []
-            for each_rule_index, rule in enumerate(services.auth.config.rules):
+            for each_rule_index, rule in enumerate(services.config.rules):
                 grants: list[grant.Grant] = []
                 for each_grant_index, each_grant in enumerate(rule.grants):
                     if each_rule_index != rule_index or each_grant_index != grant_index:
                         grants.append(each_grant)
                 if grants:
-                    rules.append(grant_rule.GrantRule(group_name=rule.group_name, grants=grants))
-            services.settings.replace_rules(found.actor, rules)
+                    rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
+            services.settings.replace_rules(session, rules)
 
-        return self._run_then_show_access(services, found, remove)
+        return self._run_then_show_access(services, session, found, remove)
 
     # ------------------------------------------------------------------------------------------------------------------
     def _send_access(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        session: orm.Session,
+        found: token_auth_gate.RequestAuth,
         notice_message: str | None,
         error_message: str | None,
         status_code: int,
     ) -> HTMLResponse:
         # the settings of logging in, the providers, and the rules that say which group may do what
-        config: auth_config.AuthConfig = services.auth.config
-        providers: list[oidc_settings.ProviderView] = services.oidc_settings.list_providers(found.actor)
-        groups: list[group_record.GroupRecord] = services.groups.list_groups(found.actor)
+        config: auth_config.AuthConfig = services.config
+        providers: list[ProviderView] = self._list_providers(services)
+        roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all(services.session)
 
         # the providers, each with where its forms go
         provider_rows: list[ProviderRow] = []
@@ -563,7 +591,7 @@ class AccessPage(page_resource.PageResource):
                     each_grant.permission
                 )
                 rule_row: RuleRow = RuleRow(
-                    group_name=rule.group_name,
+                    group_name=rule.role_name,
                     permission_label=definition.label if definition is not None else each_grant.permission,
                     permission_name=each_grant.permission,
                     repo_name=each_grant.subject,
@@ -573,12 +601,12 @@ class AccessPage(page_resource.PageResource):
                 rule_rows.append(rule_row)
         dangling_texts: list[str] = []
         for dangling in services.settings.find_dangling_grants():
-            dangling_texts.append(f"{dangling.group_name}: {dangling.problem}")
+            dangling_texts.append(f"{dangling.role_name}: {dangling.problem}")
 
         # what the form that adds a grant offers
         group_names: list[str] = []
-        for group in groups:
-            group_names.append(group.group_name)
+        for role in roles:
+            group_names.append(role.role_name)
         permission_options: list[PermissionOption] = []
         for definition in config.catalog.definitions:
             if definition.name != config.catalog.baseline_name:
@@ -607,7 +635,7 @@ class AccessPage(page_resource.PageResource):
             dangling_texts=dangling_texts,
             group_names=group_names,
             permission_options=permission_options,
-            repo_names=server_module.get_server().list_repositories(services.session),
+            repo_names=server_module.get_server().list_repositories(session),
             csrf_token=self._get_csrf_token(found),
             notice_message=notice_message,
             error_message=error_message,
@@ -615,12 +643,16 @@ class AccessPage(page_resource.PageResource):
         return self._send("access", head, model, status_code)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _get_csrf_token(self, found: auth_gate.RequestAuth) -> str:
+    def _get_csrf_token(self, found: token_auth_gate.RequestAuth) -> str:
         return found.session.csrf_token if found.session is not None else ""
 
     # ------------------------------------------------------------------------------------------------------------------
     def _run_then_show_access(
-        self, services: auth_services.AuthServices, found: auth_gate.RequestAuth, action: Callable[[], None]
+        self,
+        services: auth_services.AuthServices,
+        session: orm.Session,
+        found: token_auth_gate.RequestAuth,
+        action: Callable[[], None],
     ) -> Response:
         response: Response
         try:
@@ -628,19 +660,21 @@ class AccessPage(page_resource.PageResource):
             response = RedirectResponse(_ACCESS_PATH, status_code=HTTP_303_SEE_OTHER)
         except auth_error.AuthError as error:
             services.session.rollback()
-            response = self._send_access(services, found, None, error.message, page_resource.get_status_code(error))
+            response = self._send_access(
+                services, session, found, None, error.message, page_resource.get_status_code(error)
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def _send_provider_form(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        found: token_auth_gate.RequestAuth,
         form: ProviderFormModel,
         status_code: int,
     ) -> HTMLResponse:
         # the form of one provider, with the address that has to be registered with it
-        base_url: str = services.auth.config.base_url.rstrip("/")
+        base_url: str = services.config.base_url.rstrip("/")
         shown_name: str = form.provider_name if form.provider_name else "<name>"
         logout_options: list[LogoutOption] = []
         for logout_value, logout_label in _LOGOUT_LABELS.items():
@@ -661,11 +695,47 @@ class AccessPage(page_resource.PageResource):
         return self._send("provider", head, shown_form, status_code)
 
     # ------------------------------------------------------------------------------------------------------------------
+    def _list_providers(self, services: auth_services.AuthServices) -> list[ProviderView]:
+        result: list[ProviderView] = []
+        records: list[oidc_provider_record.OidcProviderRecord] = oidc_provider_record.OidcProviderRecord.get_all(
+            services.session
+        )
+        for record in records:
+            result.append(ProviderView(settings=record.to_settings(), is_secret_present=record.has_secret()))
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _remove_provider(self, services: auth_services.AuthServices, provider_name: str) -> None:
+        provider: oidc_provider_record.OidcProviderRecord | None = (
+            oidc_provider_record.OidcProviderRecord.get_by_provider_name(services.session, provider_name)
+        )
+        if provider is None:
+            raise auth_error.AuthError("invalid_request", "There is no such provider.")
+        administrators_role: role_record.RoleRecord | None = role_record.RoleRecord.get_by_role_name(
+            services.session, services.config.administrators_role_name
+        )
+        remaining_administrator_mappings: int = 0
+        if administrators_role is not None:
+            mappings: list[role_mapping_record.RoleMappingRecord] = role_mapping_record.RoleMappingRecord.get_all(
+                services.session
+            )
+            for mapping in mappings:
+                if mapping.role_id == administrators_role.role_id:
+                    if mapping.provider_id != provider.provider_id:
+                        remaining_administrator_mappings += 1
+        if not services.config.can_have_administrator(remaining_administrator_mappings > 0):
+            raise auth_error.AuthError(
+                "invalid_request", "Removing this provider would lock everyone out: nobody else could administer."
+            )
+        services.oidc_settings.remove_provider(services.session, provider_name)
+        role_mapping_record.RoleMappingRecord.delete_by_provider_id(services.session, provider.provider_id)
+
+    # ------------------------------------------------------------------------------------------------------------------
     def _require_provider_view(
-        self, services: auth_services.AuthServices, found: auth_gate.RequestAuth, provider_name: str
-    ) -> oidc_settings.ProviderView:
-        result: oidc_settings.ProviderView | None = None
-        for view in services.oidc_settings.list_providers(found.actor):
+        self, services: auth_services.AuthServices, found: token_auth_gate.RequestAuth, provider_name: str
+    ) -> ProviderView:
+        result: ProviderView | None = None
+        for view in self._list_providers(services):
             if view.settings.provider_name == provider_name:
                 result = view
         if result is None:
@@ -676,7 +746,7 @@ class AccessPage(page_resource.PageResource):
     def _save_provider(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        found: token_auth_gate.RequestAuth,
         form: ProviderFormModel,
         secret: str,
     ) -> Response:
@@ -686,9 +756,9 @@ class AccessPage(page_resource.PageResource):
         try:
             settings: oidc_provider_settings.OidcProviderSettings = AccessPage.parse_provider_form(form)
             if form.is_new:
-                services.oidc_settings.add_provider(found.actor, settings, secret)
+                services.oidc_settings.add_provider(services.session, settings, secret)
             else:
-                services.oidc_settings.update_provider(found.actor, settings, secret)
+                services.oidc_settings.update_provider(services.session, settings, secret)
             response = RedirectResponse(_ACCESS_PATH, status_code=HTTP_303_SEE_OTHER)
         except auth_error.AuthError as error:
             services.session.rollback()

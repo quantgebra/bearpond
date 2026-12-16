@@ -29,9 +29,9 @@ jobs:
           cache: pip
           cache-dependency-path: packages/*/pyproject.toml
 
-      # the packages depend on each other and only bearpond-protocol is needed by both sides, so install all three together
+      # the packages depend on each other, so install them together
       - name: Install packages
-        run: python -m pip install -e packages/protocol -e packages/server -e packages/client -e "packages/auth[dev]" pytest
+        run: python -m pip install -e packages/protocol -e packages/server -e packages/client -e "packages/auth[dev]" -e packages/rbac -e packages/auth-http pytest
 
       - name: Run tests
         run: python -m pytest
@@ -49,7 +49,7 @@ jobs:
       # each package carries its own copy of the license files, so a stale copy would ship the wrong text
       - name: Check license file copies
         run: |
-          for package in protocol server client auth; do
+          for package in protocol server client auth rbac auth-http; do
             cmp LICENSE "packages/$package/LICENSE"
             cmp NOTICE "packages/$package/NOTICE"
           done
@@ -57,7 +57,7 @@ jobs:
       - name: Build distributions
         run: |
           python -m pip install build
-          for package in protocol server client auth; do
+          for package in protocol server client auth rbac auth-http; do
             python -m build --outdir dist "packages/$package"
           done
 

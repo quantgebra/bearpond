@@ -19,17 +19,8 @@ def get_metadata() -> sqlalchemy.MetaData:
     # every table of authentication is registered once the modules that define them have been imported
     from ..apikey import api_key_record  # noqa: F401
     from ..local import invite_record, local_credential_record  # noqa: F401
-    from ..oidc import oidc_provider_record  # noqa: F401
-    from . import (  # noqa: F401
-        auth_settings_record,
-        grant_rule_record,
-        group_mapping_record,
-        group_record,
-        provider_group_record,
-        session_record,
-        user_group_record,
-        user_record,
-    )
+    from ..oidc import oidc_provider_record, pending_login_record  # noqa: F401
+    from . import login_session_record, provider_group_record, user_record  # noqa: F401
 
     return base.Base.metadata
 

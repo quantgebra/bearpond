@@ -3,7 +3,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from quantgebra.auth.http import auth_router
 from starlette.status import (
     HTTP_400_BAD_REQUEST,
     HTTP_404_NOT_FOUND,
@@ -11,7 +10,7 @@ from starlette.status import (
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
 
-from .. import repository, server as server_module, transaction, utils
+from .. import auth_router, repository, server as server_module, transaction, utils
 from ..ui import pages
 from . import commits, dependencies, files, health, manifest, repos, transactions, version
 

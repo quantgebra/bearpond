@@ -14,8 +14,10 @@ _MIGRATIONS_PATH: Path = Path(__file__).resolve().parent / "migrations"
 # ----------------------------------------------------------------------------------------------------------------------
 def get_metadata() -> sqlalchemy.MetaData:
     # every table of the server is registered once the modules that define them have been imported
-    from . import commit_record, object_record, repo_record, transaction_record  # noqa: F401
+    from . import auth_settings_record, commit_record, object_record, repo_record, transaction_record  # noqa: F401
     from . import transaction_uploaded_file_record  # noqa: F401
+    from .permissions import grant_rule_record  # noqa: F401
+    from quantgebra.rbac import role_mapping_record, role_record, user_role_record  # noqa: F401
 
     return base.Base.metadata
 

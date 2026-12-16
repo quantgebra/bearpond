@@ -8,11 +8,11 @@
 </div>
 <div class="panels">
     <section class="panel">
-        <h2>Groups</h2>
+        <h2>Roles</h2>
         {% if page.group_names %}
         <div class="chips">{% for group_name in page.group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}</div>
         {% else %}
-        <p class="muted">You are in no group yet.</p>
+        <p class="muted">You are in no role yet.</p>
         {% endif %}
     </section>
     {% if page.can_change_password %}

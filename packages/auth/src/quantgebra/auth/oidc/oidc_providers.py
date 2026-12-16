@@ -4,9 +4,8 @@ import httpx
 from sqlalchemy import orm
 
 from . import oidc_provider
-from . import oidc_provider_settings
 from . import oidc_provider_record
-from . import oidc_secret_store
+from . import oidc_provider_settings
 
 
 # ======================================================================================================================
@@ -21,13 +20,7 @@ class OidcProviders:
     # ==================================================================================================================
 
     # ------------------------------------------------------------------------------------------------------------------
-    def __init__(
-        self, secrets: oidc_secret_store.OidcSecretStore, transport: httpx.BaseTransport | None = None
-    ) -> None:
-        # the providers that people can log in through, each made from its settings and kept for as long as its
-        # settings stay the same, since what it has found out about its provider is worth keeping; this outlives a
-        # request, so the settings are read through the session of the request that asks
-        self._secrets: oidc_secret_store.OidcSecretStore = secrets
+    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         self._transport: httpx.BaseTransport | None = transport
         self._lock: threading.Lock = threading.Lock()
         self._providers_by_name: dict[str, oidc_provider.OidcProvider] = {}
@@ -45,12 +38,11 @@ class OidcProviders:
             elif cached is not None and cached.settings == settings:
                 result = cached
             else:
-                result = oidc_provider.OidcProvider(settings, self._secrets, self._transport)
+                result = oidc_provider.OidcProvider(settings, self._transport)
                 self._providers_by_name[provider_name] = result
         return result
 
     # ------------------------------------------------------------------------------------------------------------------
     def forget_provider(self, provider_name: str) -> None:
-        # drops what is kept of a provider that was removed
         with self._lock:
             self._providers_by_name.pop(provider_name, None)

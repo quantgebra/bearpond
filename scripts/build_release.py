@@ -14,7 +14,13 @@ from typing import NamedTuple
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
 RELEASE_NAME: str = "bearpond-server"
 # what the server is made of, with the PostgreSQL driver, so that one release runs on SQLite and on PostgreSQL alike
-PACKAGE_SPECS: list[str] = ["packages/protocol", "packages/auth", "packages/server[postgres]"]
+PACKAGE_SPECS: list[str] = [
+    "packages/protocol",
+    "packages/auth",
+    "packages/rbac",
+    "packages/auth-http",
+    "packages/server[postgres]",
+]
 LICENSE_NAMES: list[str] = ["LICENSE", "NOTICE"]
 # what the release's Python says about itself, asked of that Python rather than of the one that runs this script
 PYTHON_INFO_CODE: str = (

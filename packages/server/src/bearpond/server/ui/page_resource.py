@@ -3,10 +3,11 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
 from quantgebra.auth.core import auth_error
 from quantgebra.auth.core import token_secrets
-from quantgebra.auth.http import auth_gate
+
+from .. import auth_services
+from .. import token_auth_gate
 
 from ..api import dependencies
 from . import page_renderer
@@ -90,12 +91,12 @@ class PageResource:
         raise NotImplementedError
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _require_viewer(self, request: Request, services: auth_services.AuthServices) -> auth_gate.RequestAuth:
+    def _require_viewer(self, request: Request, services: auth_services.AuthServices) -> token_auth_gate.RequestAuth:
         # somebody who may see the server; a person who is not logged in is sent to log in, unless nobody can log in
         # because the server only takes the shared token
-        found: auth_gate.RequestAuth | None = dependencies.get_auth_gate().recognize(request, services)
+        found: token_auth_gate.RequestAuth | None = dependencies.get_auth_gate().recognize_page(request, services)
         if found is None:
-            if services.auth.config.mode == "enforced":
+            if services.config.mode == "enforced":
                 raise LoginRequiredError(self._make_next_path(request))
             else:
                 raise PageRefusedError(
@@ -104,12 +105,12 @@ class PageResource:
                     "auth.mode to enforced in server.yaml.",
                 )
 
-        # a person who has logged in but been put in no group yet may see nothing
-        baseline_name: str | None = services.auth.config.catalog.baseline_name
+        # a person who has logged in but been put in no role yet may see nothing
+        baseline_name: str | None = services.config.catalog.baseline_name
         if baseline_name is not None and not found.actor.can(baseline_name):
             raise PageRefusedError(
                 403, "You are logged in, but you are not allowed to see anything yet. Ask an administrator to put you "
-                "in a group."
+                "in a role."
             )
         return found
 
@@ -123,29 +124,29 @@ class PageResource:
     # ------------------------------------------------------------------------------------------------------------------
     def _require_form_viewer(
         self, request: Request, services: auth_services.AuthServices, csrf_token: str
-    ) -> auth_gate.RequestAuth:
+    ) -> token_auth_gate.RequestAuth:
         # a form that changes something has to come from this server's own pages, and carry the secret of the login
         # that the page was made for, so that another site cannot make the browser submit it
         dependencies.get_auth_gate().check_origin(request, services)
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         if found.session is not None and not token_secrets.is_same_token(csrf_token, found.session.csrf_token):
             raise PageRefusedError(403, "This form is out of date. Go back, reload the page and try again.")
         return found
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _require_administrator(self, request: Request, services: auth_services.AuthServices) -> auth_gate.RequestAuth:
+    def _require_administrator(self, request: Request, services: auth_services.AuthServices) -> token_auth_gate.RequestAuth:
         # somebody who may administer, for the pages that change who may do what
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
-        if not found.actor.can(services.auth.config.catalog.admin_name):
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
+        if not found.actor.can(services.config.catalog.admin_name):
             raise PageRefusedError(403, "Only administrators may see this page.")
         return found
 
     # ------------------------------------------------------------------------------------------------------------------
     def _require_form_administrator(
         self, request: Request, services: auth_services.AuthServices, csrf_token: str
-    ) -> auth_gate.RequestAuth:
-        found: auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
-        if not found.actor.can(services.auth.config.catalog.admin_name):
+    ) -> token_auth_gate.RequestAuth:
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        if not found.actor.can(services.config.catalog.admin_name):
             raise PageRefusedError(403, "Only administrators may do this.")
         return found
 
@@ -153,7 +154,7 @@ class PageResource:
     def _make_head(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        found: token_auth_gate.RequestAuth,
         title: str,
         section: str,
         crumbs: list[page_renderer.Crumb],
@@ -163,8 +164,8 @@ class PageResource:
             display_name=found.actor.display_name,
             initials=PageResource.compute_initials(found.actor.display_name),
             csrf_token=found.session.csrf_token if found.session is not None else "",
-            is_administrator=found.actor.can(services.auth.config.catalog.admin_name),
-            is_development=services.auth.config.mode == "none",
+            is_administrator=found.actor.can(services.config.catalog.admin_name),
+            is_development=services.config.mode == "none",
         )
         return page_renderer.PageHead(title=title, section=section, crumbs=crumbs, user=user_menu)
 
@@ -186,4 +187,8 @@ def get_status_code(error: auth_error.AuthError) -> int:
     status_code: int = 400
     if error.kind == "forbidden":
         status_code = 403
+    elif error.kind == "not_found":
+        status_code = 404
+    elif error.kind == "conflict":
+        status_code = 409
     return status_code

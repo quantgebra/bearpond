@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
-_PROVIDER_NAME: re.Pattern = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_PROVIDER_NAME_REGEXP: re.Pattern[str] = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
 # ======================================================================================================================
@@ -16,16 +16,17 @@ class OidcProviderSettings(BaseModel):
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def is_provider_name(text: str) -> bool:
-        # what a provider's name looks like, which is also the name of the file of its secret
-        return _PROVIDER_NAME.match(text) is not None
+        return _PROVIDER_NAME_REGEXP.fullmatch(text) is not None
 
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================
+    provider_id: str = ""
     provider_name: str
     label: str
     issuer: str
     client_id: str
+    client_secret: str | None = None
     scopes: list[str] = ["openid", "profile", "email"]
     authorize_parameters: dict[str, str] = {}
     groups_claim: str = "groups"

@@ -1,8 +1,8 @@
 import sqlalchemy
+from quantgebra.auth.core import base
 from sqlalchemy import orm
 
 from . import auth_config
-from . import base
 
 
 # ======================================================================================================================

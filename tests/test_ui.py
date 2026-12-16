@@ -6,6 +6,8 @@ import httpx
 import pytest
 from sqlalchemy import orm
 from quantgebra.auth.local import local_authentication
+from quantgebra.rbac import role_record
+from quantgebra.rbac import user_role_record
 
 import conftest
 from bearpond.server import config
@@ -55,15 +57,24 @@ def make_invite_path(username: str, group_names: list[str]) -> str:
     link: local_authentication.InviteLink
     with server_module.get_server().auth.open_services() as services:
         if username == "admin":
-            outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator()
+            outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
+                services.session
+            )
             assert outcome.link is not None
             link = outcome.link
         else:
             request: local_authentication.InviteRequest = local_authentication.InviteRequest(
-                username=username, display_name=username.title(), group_names=group_names
+                username=username, display_name=username.title()
             )
-            link = services.local.invite(None, request)
-    return "/invite/" + link.url.rsplit("/", 1)[1]
+            user_and_link: local_authentication.UserAndInviteLink = services.local.invite(
+                services.session, None, request
+            )
+            roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all_by_role_names_or_refuse(
+                services.session, group_names
+            )
+            user_role_record.UserRoleRecord.set_user_roles(services.session, user_and_link.user, roles)
+            link = user_and_link.link
+    return "/invite/" + link.path.rsplit("/", 1)[1]
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -283,7 +294,7 @@ def test_14_a_person_in_no_group_is_told_to_ask_for_one(enforced_url: str) -> No
         page: httpx.Response = browser.get("/repositories")
 
     assert page.status_code == 403
-    assert "Ask an administrator to put you in a group." in page.text
+    assert "Ask an administrator to put you in a role." in page.text
 
 
 # ----------------------------------------------------------------------------------------------------------------------

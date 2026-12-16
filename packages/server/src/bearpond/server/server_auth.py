@@ -1,21 +1,27 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import sqlalchemy
-from quantgebra.auth import auth_services
-from quantgebra.auth import auth_system
-from quantgebra.auth.core import auth_config
-from quantgebra.auth.core import grant
-from quantgebra.auth.core import grant_rule
-from quantgebra.auth.core import permission_definition
-from quantgebra.auth.core import permission_definition_catalog
 from quantgebra.auth.local import local_authentication
+from quantgebra.auth.local import login_throttle
+from quantgebra.auth.oidc import oidc_provider_record
+from quantgebra.auth.oidc import oidc_providers
+from quantgebra.rbac import role_record
+from quantgebra.rbac import user_role_record
 from sqlalchemy import orm
+from sqlalchemy import exc as sqlalchemy_exc
 
+from . import auth_config
+from . import auth_services
 from . import config
 from . import token_auth_gate
+from .permissions import grant
+from .permissions import grant_rule
+from .permissions import permission_definition
+from .permissions import permission_definition_catalog
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -24,8 +30,8 @@ PERMISSION_READ: str = "read"
 PERMISSION_WRITE: str = "write"
 PERMISSION_ADMIN: str = "admin"
 SUBJECT_KIND_REPOSITORY: str = "repository"
-ADMINISTRATORS_GROUP: str = "administrators"
-# what BearPond's api keys start with, so a leaked one is easy to recognize
+ADMINISTRATORS_ROLE: str = role_record.RoleRecord.ADMINISTRATORS
+ADMINISTRATORS_GROUP: str = ADMINISTRATORS_ROLE
 API_KEY_PREFIX: str = "bp_"
 SESSION_COOKIE_NAME: str = "bearpond_session"
 
@@ -40,9 +46,6 @@ class ServerAuth:
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def make_catalog() -> permission_definition_catalog.PermissionDefinitionCatalog:
-        # what a person can be allowed to do: see the server at all (which anyone who may do something may), read a
-        # repository, write it (which includes reverting it), and administer, which is everything everywhere; read and
-        # write can be limited to one repository
         definitions: list[permission_definition.PermissionDefinition] = [
             permission_definition.PermissionDefinition(
                 name=PERMISSION_VIEW, label="View", description="see that the server is there and who you are"
@@ -62,7 +65,7 @@ class ServerAuth:
             permission_definition.PermissionDefinition(
                 name=PERMISSION_ADMIN,
                 label="Administer",
-                description="everything everywhere, including repositories, users, groups and providers",
+                description="everything everywhere, including repositories, users, roles and providers",
             ),
         ]
         return permission_definition_catalog.PermissionDefinitionCatalog(definitions, PERMISSION_ADMIN, PERMISSION_VIEW)
@@ -70,14 +73,15 @@ class ServerAuth:
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def make_default_rules() -> list[grant_rule.GrantRule]:
-        # viewers read everything, writers read and write everything, and administrators do everything
         rules: list[grant_rule.GrantRule] = [
-            grant_rule.GrantRule(group_name="viewers", grants=[grant.Grant(permission=PERMISSION_READ)]),
+            grant_rule.GrantRule(role_name="viewers", grants=[grant.Grant(permission=PERMISSION_READ)]),
             grant_rule.GrantRule(
-                group_name="writers",
+                role_name="writers",
                 grants=[grant.Grant(permission=PERMISSION_READ), grant.Grant(permission=PERMISSION_WRITE)],
             ),
-            grant_rule.GrantRule(group_name=ADMINISTRATORS_GROUP, grants=[grant.Grant(permission=PERMISSION_ADMIN)]),
+            grant_rule.GrantRule(
+                role_name=ADMINISTRATORS_ROLE, grants=[grant.Grant(permission=PERMISSION_ADMIN)]
+            ),
         ]
         return rules
 
@@ -87,51 +91,106 @@ class ServerAuth:
 
     # ------------------------------------------------------------------------------------------------------------------
     def __init__(self, server_config: config.ServerConfig, engine: sqlalchemy.Engine) -> None:
-        # who is making a request to the server and what they may do: the library's system of users, logins and rules,
-        # in front of which stands a gate that also takes the shared token
         settings: config.AuthSettings = server_config.auth
-        auth_settings: auth_config.AuthConfig = auth_config.AuthConfig(
+        initial_config: auth_config.AuthConfig = auth_config.AuthConfig(
             "enforced" if settings.mode == "enforced" else "none",
             settings.base_url,
-            ADMINISTRATORS_GROUP,
+            ADMINISTRATORS_ROLE,
             ServerAuth.make_catalog(),
             settings.session_duration_minutes,
             True,
             ServerAuth.make_default_rules(),
             API_KEY_PREFIX,
         )
-
-        # users and logins live in the database of the server, which hands the library a session of it for every
-        # request, and the secrets of providers in a folder next to the metadata database
-        secrets_dir: Path = settings.secrets_dir or (server_config.db_path.parent / "auth-secrets")
         self.engine: sqlalchemy.Engine = engine
-        self.system: auth_system.AuthSystem = auth_system.AuthSystem(auth_settings, secrets_dir)
+        self.current_config: auth_config.CurrentAuthConfig = auth_config.CurrentAuthConfig(initial_config)
+        self.throttle: login_throttle.LoginThrottle = login_throttle.LoginThrottle()
+        self.providers: oidc_providers.OidcProviders = oidc_providers.OidcProviders()
+        self.legacy_secrets_dir: Path = settings.secrets_dir or (server_config.db_path.parent / "auth-secrets")
         self.gate: token_auth_gate.TokenAuthGate = token_auth_gate.TokenAuthGate(
             server_config.static_token, SESSION_COOKIE_NAME
         )
 
     # ------------------------------------------------------------------------------------------------------------------
+    def bind(self, session: orm.Session) -> auth_services.AuthServices:
+        result: auth_services.AuthServices = auth_services.AuthServices(
+            session, self.current_config, self.throttle, self.providers
+        )
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def make_session(self) -> orm.Session:
+        return orm.Session(self.engine, expire_on_commit=False)
+
+    # ------------------------------------------------------------------------------------------------------------------
     def start(self) -> None:
-        # puts the settings that administrators changed in use, and says how the first administrator gets in when the
-        # server has nobody who can log in yet
-        outcome: local_authentication.FirstAdministratorOutcome = self.system.start(self.engine)
-        if outcome.link is not None:
+        outcome: local_authentication.FirstAdministratorOutcome = local_authentication.FirstAdministratorOutcome(
+            kind="not_needed"
+        )
+        with self.make_session() as session:
+            services: auth_services.AuthServices = self.bind(session)
+            services.settings.load_stored_settings(session)
+            self._import_legacy_secrets(session)
+
+            role_names: list[str] = [self.current_config.config.administrators_role_name]
+            for rule in self.current_config.config.rules:
+                role_names.append(rule.role_name)
+            role_record.RoleRecord.ensure_exist(session, role_names, datetime.now(timezone.utc))
+
+            for dangling_grant in services.settings.find_dangling_grants():
+                logger.warning(
+                    f"the rule for the role {dangling_grant.role_name} gives {dangling_grant.grant.permission}, "
+                    f"which does nothing: {dangling_grant.problem}"
+                )
+
+            try:
+                if self.current_config.config.mode == "enforced":
+                    if self.current_config.config.is_local_enabled:
+                        outcome = services.local.ensure_first_administrator(session)
+                        if outcome.user is not None:
+                            administrator_roles: list[role_record.RoleRecord] = (
+                                role_record.RoleRecord.get_all_by_role_names_or_refuse(
+                                    session, [self.current_config.config.administrators_role_name]
+                                )
+                            )
+                            user_role_record.UserRoleRecord.set_user_roles(
+                                session, outcome.user, administrator_roles
+                            )
+                session.commit()
+            except sqlalchemy_exc.IntegrityError:
+                session.rollback()
+                logger.warning("another server made the first administrator at the same time")
+
+        if outcome.link is not None and outcome.user is not None:
+            url: str = f"{self.current_config.config.base_url.rstrip('/')}{outcome.link.path}"
             logger.warning(
-                f'the first administrator "{outcome.username}" chooses a password at {outcome.link.url} '
+                f'the first administrator "{outcome.user.username}" chooses a password at {url} '
                 f"(works once, until {outcome.link.expires_datetime.isoformat()})"
             )
-        if outcome.warning is not None:
-            logger.warning(outcome.warning)
+        if not self.current_config.config.does_give_administrators_the_admin_permission():
+            logger.warning(
+                f'the rules do not give the role "{self.current_config.config.administrators_role_name}" the '
+                f'"{self.current_config.config.catalog.admin_name}" permission'
+            )
 
     # ------------------------------------------------------------------------------------------------------------------
     @contextmanager
     def open_services(self) -> Iterator[auth_services.AuthServices]:
-        # the services over a session of their own, committed when what is done in them has gone well; a request has
-        # its own, made by a dependency of the api, and this is for what is done outside of one
-        with orm.Session(self.engine, expire_on_commit=False) as session:
+        with self.make_session() as session:
             try:
-                yield self.system.bind(session)
+                yield self.bind(session)
                 session.commit()
             except BaseException:
                 session.rollback()
                 raise
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _import_legacy_secrets(self, session: orm.Session) -> None:
+        providers: list[oidc_provider_record.OidcProviderRecord] = oidc_provider_record.OidcProviderRecord.get_all(
+            session
+        )
+        for provider in providers:
+            if not provider.has_secret():
+                secret_path: Path = self.legacy_secrets_dir / provider.provider_name
+                if secret_path.is_file():
+                    provider.client_secret = secret_path.read_text(encoding="utf-8").strip()

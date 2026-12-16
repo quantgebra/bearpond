@@ -45,10 +45,12 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
 def admin(enforced_url: str) -> Iterator[httpx.Client]:
     # the first administrator, who has chosen a password with the link that the server made and is logged in
     with server_module.get_server().auth.open_services() as services:
-        outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator()
+        outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
+            services.session
+        )
     assert outcome.link is not None
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
-        accept_invite(browser, outcome.link.url)
+        accept_invite(browser, outcome.link.path)
         yield browser
 
 

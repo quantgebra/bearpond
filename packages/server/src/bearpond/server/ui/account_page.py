@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
-from quantgebra.auth.core import auth_config
 from quantgebra.auth.core import auth_error
-from quantgebra.auth.http import auth_gate
+from quantgebra.auth.core import auth_service
+
+from .. import auth_services
+from .. import token_auth_gate
 
 from ..api import dependencies
 from . import page_renderer
@@ -54,7 +55,7 @@ class AccountPage(page_resource.PageResource):
     def show_account(
         self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
     ) -> Response:
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         return self._send_account(services, found, None, None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -68,14 +69,16 @@ class AccountPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         # the present password is needed to choose a new one, which is typed twice; the other logins of the account end
-        found: auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
         if found.session is None:
             raise page_resource.PageRefusedError(400, "There is no login to change the password of.")
 
         response: Response
         if new_password == new_password_again:
             try:
-                services.local.change_password(found.actor, found.session, current_password, new_password)
+                services.local.change_password(
+                    services.session, found.session, current_password, new_password
+                )
                 response = self._send_account(services, found, None, "Your password has been changed.", 200)
             except auth_error.AuthError as error:
                 response = self._send_account(services, found, error.message, None, 400)
@@ -87,7 +90,7 @@ class AccountPage(page_resource.PageResource):
     def _send_account(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        found: token_auth_gate.RequestAuth,
         error_message: str | None,
         notice_message: str | None,
         status_code: int,
@@ -99,9 +102,9 @@ class AccountPage(page_resource.PageResource):
             username=found.actor.username,
             display_name=found.actor.display_name,
             issuer=found.actor.issuer,
-            is_local_account=found.actor.issuer == auth_config.LOCAL_NAME,
-            group_names=found.actor.group_names,
-            can_change_password=found.actor.issuer == auth_config.LOCAL_NAME and found.session is not None,
+            is_local_account=found.actor.issuer == auth_service.AuthService.LOCAL,
+            group_names=found.actor.role_names,
+            can_change_password=found.actor.issuer == auth_service.AuthService.LOCAL and found.session is not None,
             csrf_token=head.user.csrf_token if head.user is not None else "",
             error_message=error_message,
             notice_message=notice_message,

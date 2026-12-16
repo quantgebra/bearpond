@@ -6,6 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import orm
 from quantgebra.auth.local import local_authentication
+from quantgebra.auth.oidc import oidc_provider_record
 
 import conftest
 from bearpond.server import config
@@ -43,10 +44,12 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
 def admin(enforced_url: str) -> Iterator[httpx.Client]:
     # the first administrator, who has chosen a password with the link that the server made and is logged in
     with server_module.get_server().auth.open_services() as services:
-        outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator()
+        outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
+            services.session
+        )
     assert outcome.link is not None
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
-        accept_invite(browser, outcome.link.url)
+        accept_invite(browser, outcome.link.path)
         yield browser
 
 
@@ -164,7 +167,7 @@ def test_03_an_administrator_changes_the_groups_of_a_user(admin: httpx.Client, e
     assert before.status_code == 403
     assert changed.status_code == 303
     assert unknown.status_code == 400
-    assert "There is no group named nonexistent" in unknown.text
+    assert "There is no role named" in unknown.text
     assert after.status_code == 200
     assert ">alpha</a>" in after.text
 
@@ -227,12 +230,12 @@ def test_07_groups_are_added_described_and_removed_when_nothing_depends_on_them(
     administrators: httpx.Response = post_form(admin, "/admin/groups", "/admin/groups/administrators/delete", {})
 
     assert added.status_code == 303
-    assert duplicate.status_code == 400
+    assert duplicate.status_code == 409
     assert described.status_code == 303
     assert 'value="the quant researchers"' in listed.text
     assert removed.status_code == 303
     assert "the quant researchers" not in admin.get("/admin/groups").text
-    assert administrators.status_code == 400
+    assert administrators.status_code == 409
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -350,7 +353,12 @@ def test_11_an_oidc_provider_is_added_with_its_secret_changed_and_removed(
         {**provider, "secret": "", "label": "Staff login"},
     )
     login_page: httpx.Response = admin.get("/login")
-    stored_secret: str = (repo_root / "auth-secrets" / "authentik").read_text().strip()
+    with server_module.get_server().auth.open_services() as services:
+        provider_record: oidc_provider_record.OidcProviderRecord | None = (
+            oidc_provider_record.OidcProviderRecord.get_by_provider_name(services.session, "authentik")
+        )
+        assert provider_record is not None
+        stored_secret: str | None = provider_record.client_secret
     removed: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/authentik/delete", {})
 
     assert bad_issuer.status_code == 400

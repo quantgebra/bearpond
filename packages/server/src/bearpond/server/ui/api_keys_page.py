@@ -1,16 +1,19 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
 from quantgebra.auth.apikey import api_key_authentication
-from quantgebra.auth.core import auth_config
+from quantgebra.auth.apikey import api_key_record
 from quantgebra.auth.core import auth_error
 from quantgebra.auth.core import auth_service
-from quantgebra.auth.core import group_record
 from quantgebra.auth.core import user_record
-from quantgebra.auth.http import auth_gate
+from quantgebra.rbac import role_record
+from quantgebra.rbac import user_role_record
 from starlette.status import HTTP_303_SEE_OTHER
 
+from .. import auth_services
+from .. import token_auth_gate
 from ..api import dependencies
 from . import page_renderer
 from . import page_resource
@@ -30,7 +33,6 @@ class KeyRow(BaseModel):
     # INSTANCE
     # ==================================================================================================================
     key_id: str
-    # the first characters of the secret, which tell keys apart; the secret itself is never shown again
     prefix: str
     key_name: str
     owner_display_name: str
@@ -81,14 +83,12 @@ class ApiKeysModel(BaseModel):
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================
-    # nobody logs in, so there is nobody for a key to stand for
     is_unavailable: bool
     is_administrator: bool
     own_rows: list[KeyRow]
     all_rows: list[KeyRow]
     owner_options: list[OwnerOption]
     group_options: list[users_page.GroupOption]
-    # a key that was just made, whose secret is shown once
     new_key: NewKeyBox | None
     base_url: str
     csrf_token: str
@@ -105,36 +105,42 @@ class ApiKeysPage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
-    def make_key_rows(keys: list[api_key_authentication.ApiKeyView]) -> list[KeyRow]:
-        rows: list[KeyRow] = []
+    def make_key_rows(
+        keys: list[api_key_record.ApiKeyRecord], owners_by_id: dict[str, user_record.UserRecord]
+    ) -> list[KeyRow]:
+        result: list[KeyRow] = []
+        now_datetime: datetime = datetime.now(timezone.utc)
         for key in keys:
-            row: KeyRow = KeyRow(
-                key_id=key.key_id,
-                prefix=key.prefix,
-                key_name=key.key_name,
-                owner_display_name=key.owner_display_name,
-                owner_username=key.owner_username,
-                is_owner_service_account=key.is_owner_service_account,
-                created_at=key.created_datetime.isoformat(),
-                expires_at=key.expires_datetime.isoformat() if key.expires_datetime is not None else None,
-                last_used_at=key.last_used_datetime.isoformat() if key.last_used_datetime is not None else None,
-                is_expired=key.is_expired,
+            owner: user_record.UserRecord | None = owners_by_id.get(key.user_id)
+            result.append(
+                KeyRow(
+                    key_id=key.key_id,
+                    prefix=key.prefix,
+                    key_name=key.key_name,
+                    owner_display_name=owner.display_name if owner is not None else "unknown user",
+                    owner_username=owner.username if owner is not None else "",
+                    is_owner_service_account=(
+                        owner is not None and owner.issuer == auth_service.AuthService.SERVICE
+                    ),
+                    created_at=key.created_datetime.isoformat(),
+                    expires_at=key.expires_datetime.isoformat() if key.expires_datetime is not None else None,
+                    last_used_at=key.last_used_datetime.isoformat() if key.last_used_datetime is not None else None,
+                    is_expired=key.is_expired(now_datetime),
+                )
             )
-            rows.append(row)
-        return rows
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def parse_days(expires_in_days_text: str) -> int | None:
-        # the days in the field of the form, None when it is left empty
         stripped_text: str = expires_in_days_text.strip()
-        days: int | None = None
+        result: int | None = None
         if stripped_text:
             if stripped_text.isdigit():
-                days = int(stripped_text)
+                result = int(stripped_text)
             else:
                 raise auth_error.AuthError("invalid_request", "The days until the key stops working are a number.")
-        return days
+        return result
 
     # ==================================================================================================================
     # INSTANCE
@@ -148,17 +154,14 @@ class ApiKeysPage(page_resource.PageResource):
             f"{_KEYS_PATH}/{{key_id}}/revoke", self.revoke_key, methods=["POST"], response_class=HTMLResponse
         )
         router.add_api_route(
-            f"{_KEYS_PATH}/service-accounts",
-            self.create_service_account,
-            methods=["POST"],
-            response_class=HTMLResponse,
+            f"{_KEYS_PATH}/service-accounts", self.create_service_account, methods=["POST"], response_class=HTMLResponse
         )
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_keys(
         self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
     ) -> Response:
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         return self._send_keys(services, found, None, None, None, None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -171,22 +174,27 @@ class ApiKeysPage(page_resource.PageResource):
         user_id: str = Form(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # a key for the person themselves, unless an administrator chose another user; its secret is shown once
-        found: auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
         response: Response
         try:
-            key_request: api_key_authentication.ApiKeyRequest = api_key_authentication.ApiKeyRequest(
-                user_id=user_id or found.actor.user_id,
-                key_name=key_name,
-                expires_in_days=ApiKeysPage.parse_days(expires_in_days_text),
+            if found.user is None:
+                raise auth_error.AuthError("invalid_request", "Making a key needs a user who is logged in.")
+            owner: user_record.UserRecord = user_record.UserRecord.get_by_user_id_or_refuse(
+                services.session, user_id or found.user.user_id
             )
-            new_key: api_key_authentication.NewApiKey = services.api_keys.create_key(found.actor, key_request)
+            key_request: api_key_authentication.ApiKeyRequest = api_key_authentication.ApiKeyRequest(
+                key_name=key_name, expires_in_days=ApiKeysPage.parse_days(expires_in_days_text)
+            )
+            new_key: api_key_authentication.NewApiKey = services.api_keys.create(
+                services.session, found.user, owner, key_request
+            )
             new_key_box: NewKeyBox = NewKeyBox(key_name=new_key.key.key_name, token=new_key.token)
             response = self._send_keys(services, found, new_key_box, None, None, None, 200)
         except auth_error.AuthError as error:
             services.session.rollback()
-            status_code: int = page_resource.get_status_code(error)
-            response = self._send_keys(services, found, None, None, error.message, None, status_code)
+            response = self._send_keys(
+                services, found, None, None, error.message, None, page_resource.get_status_code(error)
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -197,16 +205,22 @@ class ApiKeysPage(page_resource.PageResource):
         csrf_token: str = Form("", alias="_csrf"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # the key stops working at once
-        found: auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
         response: Response
         try:
-            services.api_keys.revoke_key(found.actor, key_id)
+            key: api_key_record.ApiKeyRecord | None = api_key_record.ApiKeyRecord.get_by_key_id(services.session, key_id)
+            if key is None:
+                raise auth_error.AuthError("invalid_request", "There is no such key.")
+            if key.user_id != found.actor.user_id:
+                if not found.actor.can(services.config.catalog.admin_name):
+                    raise auth_error.AuthError("forbidden", "Only administrators may revoke another user's key.")
+            api_key_record.ApiKeyRecord.delete_by_key_id(services.session, key.key_id)
             response = RedirectResponse(_KEYS_PATH, status_code=HTTP_303_SEE_OTHER)
         except auth_error.AuthError as error:
             services.session.rollback()
-            status_code: int = page_resource.get_status_code(error)
-            response = self._send_keys(services, found, None, None, error.message, None, status_code)
+            response = self._send_keys(
+                services, found, None, None, error.message, None, page_resource.get_status_code(error)
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -219,50 +233,56 @@ class ApiKeysPage(page_resource.PageResource):
         group_names: list[str] = Form([], alias="groups"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # a user for a program, which the form for a key then has chosen, since a key is what it needs next
-        found: auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         response: Response
         try:
-            account_request: api_key_authentication.ServiceAccountRequest = (
-                api_key_authentication.ServiceAccountRequest(
-                    username=username, display_name=display_name, group_names=group_names
-                )
+            account_request: user_record.ServiceAccountInput = user_record.ServiceAccountInput(
+                username=username, display_name=display_name
             )
-            account: user_record.UserRecord = services.api_keys.create_service_account(found.actor, account_request)
+            account: user_record.UserRecord = user_record.UserRecord.create_service_account(
+                services.session, account_request
+            )
+            roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all_by_role_names_or_refuse(
+                services.session, role_record.RoleRecord.sanitize_role_names(group_names)
+            )
+            user_role_record.UserRoleRecord.set_user_roles(services.session, account, roles)
             notice_message: str = f"The service account {account.username} was made. Now make a key for it."
             response = self._send_keys(services, found, None, notice_message, None, account.user_id, 200)
         except auth_error.AuthError as error:
             services.session.rollback()
-            status_code: int = page_resource.get_status_code(error)
-            response = self._send_keys(services, found, None, None, error.message, None, status_code)
+            response = self._send_keys(
+                services, found, None, None, error.message, None, page_resource.get_status_code(error)
+            )
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def _send_keys(
         self,
         services: auth_services.AuthServices,
-        found: auth_gate.RequestAuth,
+        found: token_auth_gate.RequestAuth,
         new_key: NewKeyBox | None,
         notice_message: str | None,
         error_message: str | None,
         selected_user_id: str | None,
         status_code: int,
     ) -> HTMLResponse:
-        # the person's keys and the form to make one; an administrator also sees every key, picks who a key acts as,
-        # and makes service accounts; with nobody logging in there is nobody for a key to stand for
-        is_unavailable: bool = services.auth.config.mode == "none"
-        is_administrator: bool = found.actor.can(services.auth.config.catalog.admin_name) and not is_unavailable
+        is_unavailable: bool = services.config.mode == "none"
+        is_administrator: bool = found.actor.can(services.config.catalog.admin_name) and not is_unavailable
         own_rows: list[KeyRow] = []
         all_rows: list[KeyRow] = []
         owner_options: list[OwnerOption] = []
         group_options: list[users_page.GroupOption] = []
         if not is_unavailable:
-            own_rows = ApiKeysPage.make_key_rows(services.api_keys.list_own_keys(found.actor))
+            own_keys: list[api_key_record.ApiKeyRecord] = api_key_record.ApiKeyRecord.get_all_by_user_id(
+                services.session, found.actor.user_id
+            )
+            own_rows = ApiKeysPage.make_key_rows(own_keys, self._get_owners(services, own_keys))
         if is_administrator:
-            all_rows = ApiKeysPage.make_key_rows(services.api_keys.list_all_keys(found.actor))
+            all_keys: list[api_key_record.ApiKeyRecord] = api_key_record.ApiKeyRecord.get_all(services.session)
+            all_rows = ApiKeysPage.make_key_rows(all_keys, self._get_owners(services, all_keys))
             owner_options = self._make_owner_options(services, found, selected_user_id or found.actor.user_id)
-            groups: list[group_record.GroupRecord] = services.groups.list_groups(found.actor)
-            group_options = users_page.UsersPage.make_group_options(groups, [])
+            roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all(services.session)
+            group_options = users_page.UsersPage.make_group_options(roles, [])
 
         head: page_renderer.PageHead = self._make_head(
             services,
@@ -279,7 +299,7 @@ class ApiKeysPage(page_resource.PageResource):
             owner_options=owner_options,
             group_options=group_options,
             new_key=new_key,
-            base_url=services.auth.config.base_url.rstrip("/"),
+            base_url=services.config.base_url.rstrip("/"),
             csrf_token=head.user.csrf_token if head.user is not None else "",
             notice_message=notice_message,
             error_message=error_message,
@@ -287,22 +307,36 @@ class ApiKeysPage(page_resource.PageResource):
         return self._send("api_keys", head, model, status_code)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _make_owner_options(
-        self, services: auth_services.AuthServices, found: auth_gate.RequestAuth, selected_user_id: str
-    ) -> list[OwnerOption]:
-        # the users that an administrator can make a key for, which are the ones that are not disabled
-        options: list[OwnerOption] = []
-        for user in services.auth.list_users(found.actor):
-            if not user.is_disabled:
-                option: OwnerOption = OwnerOption(
-                    user_id=user.user_id,
-                    label=self._make_owner_label(user),
-                    is_selected=user.user_id == selected_user_id,
-                )
-                options.append(option)
-        return options
+    def _get_owners(
+        self, services: auth_services.AuthServices, keys: list[api_key_record.ApiKeyRecord]
+    ) -> dict[str, user_record.UserRecord]:
+        user_ids: list[str] = [key.user_id for key in keys]
+        result: dict[str, user_record.UserRecord] = user_record.UserRecord.get_all_by_user_ids(
+            services.session, user_ids
+        )
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _make_owner_label(self, user: auth_service.UserSummary) -> str:
-        suffix: str = ", service account" if user.issuer == auth_config.SERVICE_NAME else ""
-        return f"{user.display_name} ({user.username}){suffix}"
+    def _make_owner_options(
+        self, services: auth_services.AuthServices, found: token_auth_gate.RequestAuth, selected_user_id: str
+    ) -> list[OwnerOption]:
+        result: list[OwnerOption] = []
+        for user in user_record.UserRecord.get_all(services.session):
+            is_own: bool = user.user_id == found.actor.user_id
+            is_service_account: bool = user.issuer == auth_service.AuthService.SERVICE
+            if not user.is_disabled:
+                if is_own or is_service_account:
+                    result.append(
+                        OwnerOption(
+                            user_id=user.user_id,
+                            label=self._make_owner_label(user),
+                            is_selected=user.user_id == selected_user_id,
+                        )
+                    )
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _make_owner_label(self, user: user_record.UserRecord) -> str:
+        suffix: str = ", service account" if user.issuer == auth_service.AuthService.SERVICE else ""
+        result: str = f"{user.display_name} ({user.username}){suffix}"
+        return result

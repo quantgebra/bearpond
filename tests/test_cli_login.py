@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy import orm
 from quantgebra.auth.apikey import api_key_authentication
-from quantgebra.auth.core import actor
 from quantgebra.auth.core import user_record
+from quantgebra.rbac import role_record
+from quantgebra.rbac import user_role_record
 
 import conftest
 from bearpond.client import cli
@@ -57,16 +58,24 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def api_key(enforced_url: str) -> str:
-    # the key of a service account in the viewers group, as an administrator makes one on the API keys page
+    # the key of a service account in the viewers role, as an administrator makes one on the API keys page
     with server_module.get_server().auth.open_services() as services:
-        administrator: actor.Actor = services.auth.get_development_actor()
-        account: user_record.UserRecord = services.api_keys.create_service_account(
-            administrator,
-            api_key_authentication.ServiceAccountRequest(username="laptop", display_name="", group_names=["viewers"]),
+        administrator: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
+            services.session, "local", "admin"
         )
-        new_key: api_key_authentication.NewApiKey = services.api_keys.create_key(
+        assert administrator is not None
+        account: user_record.UserRecord = user_record.UserRecord.create_service_account(
+            services.session, user_record.ServiceAccountInput(username="laptop", display_name="")
+        )
+        roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all_by_role_names_or_refuse(
+            services.session, ["viewers"]
+        )
+        user_role_record.UserRoleRecord.set_user_roles(services.session, account, roles)
+        new_key: api_key_authentication.NewApiKey = services.api_keys.create(
+            services.session,
             administrator,
-            api_key_authentication.ApiKeyRequest(user_id=account.user_id, key_name="laptop", expires_in_days=None),
+            account,
+            api_key_authentication.ApiKeyRequest(key_name="laptop", expires_in_days=None),
         )
     return new_key.token
 

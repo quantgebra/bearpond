@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
 from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import auth_service
-from quantgebra.auth.http import cookies
+from quantgebra.auth.core import login_session_record
 from quantgebra.auth.local import local_authentication
 from starlette.status import HTTP_303_SEE_OTHER
+
+from .. import auth_services
 
 from ..api import dependencies
 from . import page_renderer
@@ -70,10 +70,11 @@ class InvitePage(page_resource.PageResource):
         response: Response
         if password == password_again:
             try:
-                login: auth_service.Login = services.local.accept_invite(token, password)
+                login_session: login_session_record.LoginSessionRecord = services.local.accept_invite(
+                    services.session, token, password
+                )
                 response = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-                cookie_name: str = dependencies.get_auth_gate().cookie_name
-                cookies.set_session_cookie(response, services.auth.config, cookie_name, login.token)
+                dependencies.get_auth_gate().cookie.set(request, response, login_session)
             except auth_error.AuthError as error:
                 response = self._send_invite(token, info, error.message, 400)
         else:
@@ -82,7 +83,7 @@ class InvitePage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     def _require_invite_info(self, services: auth_services.AuthServices, token: str) -> local_authentication.InviteInfo:
-        info: local_authentication.InviteInfo | None = services.local.get_invite_info(token)
+        info: local_authentication.InviteInfo | None = services.local.get_invite_info(services.session, token)
         if info is None:
             raise page_resource.PageRefusedError(
                 404, "This link has been used, has expired, or is not right. Ask an administrator for a new one."

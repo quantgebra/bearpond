@@ -18,7 +18,7 @@
 <div class="table-card">
     <table>
         <thead>
-            <tr><th>User</th><th>Logs in with</th><th>Groups</th><th>Last login</th><th class="actions">Actions</th></tr>
+            <tr><th>User</th><th>Logs in with</th><th>Roles</th><th>Last login</th><th class="actions">Actions</th></tr>
         </thead>
         <tbody>
             {% for row in page.rows %}
@@ -86,7 +86,7 @@
         <label class="field"><span>User name</span><input name="username" required pattern="[a-z0-9][a-z0-9._\-]+" placeholder="jdoe"></label>
         <label class="field"><span>Name to show</span><input name="display_name" placeholder="Jane Doe"></label>
         <fieldset class="field">
-            <legend>Groups</legend>
+            <legend>Roles</legend>
             <div class="checks">
                 {% for option in page.group_options %}
                 <label class="check"><input type="checkbox" name="groups" value="{{ option.group_name }}">{{ option.group_name }}</label>

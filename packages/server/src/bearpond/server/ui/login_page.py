@@ -3,15 +3,15 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
 from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import auth_service
-from quantgebra.auth.http import auth_gate
-from quantgebra.auth.http import auth_router
-from quantgebra.auth.http import cookies
+from quantgebra.auth.core import login_session_record
 from quantgebra.auth.oidc import oidc_provider
 from quantgebra.auth.oidc import oidc_provider_record
 from starlette.status import HTTP_303_SEE_OTHER
+
+from .. import auth_router
+from .. import auth_services
+from .. import token_auth_gate
 
 from ..api import dependencies
 from . import page_renderer
@@ -85,7 +85,7 @@ class LoginPage(page_resource.PageResource):
         safe_next_path: str = auth_router.make_safe_next_path(next_path)
         error_message: str | None = auth_router.LOGIN_FAILURE_MESSAGES.get(failure_code)
         response: Response
-        if services.auth.config.mode == "enforced":
+        if services.config.mode == "enforced":
             response = self._send_login(services, safe_next_path, "", error_message, 200)
         else:
             response = RedirectResponse(safe_next_path, status_code=HTTP_303_SEE_OTHER)
@@ -107,10 +107,15 @@ class LoginPage(page_resource.PageResource):
         address: str = request.client.host if request.client is not None else "unknown"
         response: Response
         try:
-            login: auth_service.Login = services.local.login(username, password, address)
+            if not services.config.is_local_enabled:
+                raise auth_error.AuthError(
+                    "invalid_credentials", "Logging in with an account of this server is not enabled."
+                )
+            login_session: login_session_record.LoginSessionRecord = services.local.login(
+                services.session, username, password, address
+            )
             response = RedirectResponse(safe_next_path, status_code=HTTP_303_SEE_OTHER)
-            cookie_name: str = dependencies.get_auth_gate().cookie_name
-            cookies.set_session_cookie(response, services.auth.config, cookie_name, login.token)
+            dependencies.get_auth_gate().cookie.set(request, response, login_session)
         except auth_error.AuthError as error:
             status_code: int = _STATUS_BY_ERROR_KIND.get(error.kind, 400)
             response = self._send_login(services, safe_next_path, username, error.message, status_code)
@@ -124,20 +129,26 @@ class LoginPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         # ends the login, and the one at the provider too when the person logged in through one that can end it
-        found: auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
-        token: str | None = cookies.get_cookie(request, dependencies.get_auth_gate().cookie_name)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        token: str | None = dependencies.get_auth_gate().cookie.get_token(request)
         redirect_path: str = "/login"
         if found.session is not None:
-            provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
-                services.session, found.session.provider_name
+            provider_record: oidc_provider_record.OidcProviderRecord | None = (
+                oidc_provider_record.OidcProviderRecord.get_by_provider_id(
+                    services.session, found.session.provider_id
+                )
             )
-            if provider is not None:
-                redirect_path = provider.get_logout_url(services.auth.config.base_url) or redirect_path
+            if provider_record is not None:
+                provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
+                    services.session, provider_record.provider_name
+                )
+                if provider is not None:
+                    redirect_path = provider.get_logout_url(services.config.base_url) or redirect_path
         if token is not None:
-            services.auth.logout(token)
+            services.auth.end_login_session(services.session, token)
 
         response: RedirectResponse = RedirectResponse(redirect_path, status_code=HTTP_303_SEE_OTHER)
-        cookies.clear_session_cookie(response, services.auth.config, dependencies.get_auth_gate().cookie_name)
+        dependencies.get_auth_gate().cookie.clear(request, response)
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -156,7 +167,7 @@ class LoginPage(page_resource.PageResource):
             providers.append(ProviderButton(label=settings.label, href=href))
         model: LoginModel = LoginModel(
             next_path=next_path,
-            is_local_enabled=services.auth.config.is_local_enabled,
+            is_local_enabled=services.config.is_local_enabled,
             providers=providers,
             username=username,
             error_message=error_message,

@@ -3,10 +3,13 @@ import sqlalchemy
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from quantgebra.auth.core import auth_schema
-from quantgebra.auth.core import user_group_record
-from quantgebra.auth.core import group_record
-from quantgebra.auth.core import session_record
+from quantgebra.auth.core import login_session_record
 from quantgebra.auth.core import user_record
+from quantgebra.rbac import role_mapping_record
+from quantgebra.rbac import role_record
+from quantgebra.rbac import user_role_record
+from bearpond.server import auth_settings_record
+from bearpond.server.permissions import grant_rule_record
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy import orm
 
@@ -104,14 +107,18 @@ def test_05_removing_a_user_removes_their_logins_and_group_memberships(engine: s
     now_datetime = datetime.now(timezone.utc)
     with orm.Session(engine) as session:
         session.add(make_user("u1", "alice"))
-        session.add(group_record.GroupRecord(group_name="writers", description="", created_datetime=now_datetime))
-        session.flush()
-        session.add(user_group_record.UserGroupRecord(user_id="u1", group_name="writers"))
         session.add(
-            session_record.SessionRecord(
+            role_record.RoleRecord(
+                role_id="r1", role_name="writers", description="", created_datetime=now_datetime
+            )
+        )
+        session.flush()
+        session.add(user_role_record.UserRoleRecord(membership_id="m1", user_id="u1", role_id="r1"))
+        session.add(
+            login_session_record.LoginSessionRecord(
                 token_hash="t1",
                 user_id="u1",
-                provider_name="local",
+                provider_id="local",
                 provider_group_names=[],
                 csrf_token="c1",
                 created_datetime=now_datetime,
@@ -122,10 +129,11 @@ def test_05_removing_a_user_removes_their_logins_and_group_memberships(engine: s
 
         session.execute(sqlalchemy.delete(user_record.UserRecord).where(user_record.UserRecord.user_id == "u1"))
         session_count: int = (
-            session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(session_record.SessionRecord)) or 0
+            session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(login_session_record.LoginSessionRecord))
+            or 0
         )
         member_count: int = (
-            session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(user_group_record.UserGroupRecord))
+            session.scalar(sqlalchemy.select(sqlalchemy.func.count()).select_from(user_role_record.UserRoleRecord))
             or 0
         )
 

@@ -132,7 +132,7 @@ class PageRenderer:
                     ),
                     MenuEntry(
                         href="/admin/groups",
-                        label="Groups",
+                        label="Roles",
                         icon_name="groups",
                         is_current=head.section == "admin-groups",
                     ),

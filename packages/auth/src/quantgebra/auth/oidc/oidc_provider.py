@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from . import claim_paths
 from . import external_identity
 from . import oidc_provider_settings
-from . import oidc_secret_store
+from ..core import auth_error
 
 _ALGORITHMS: list[str] = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"]
 _CLOCK_LEEWAY_SECONDS: int = 60
@@ -104,7 +104,6 @@ class OidcProvider:
     def __init__(
         self,
         settings: oidc_provider_settings.OidcProviderSettings,
-        secrets: oidc_secret_store.OidcSecretStore,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         # one OIDC provider that people can log in through: it finds out about the provider from its discovery
@@ -112,7 +111,6 @@ class OidcProvider:
         # the token that comes back (signature, issuer, audience, expiry, nonce); what differs between providers, such
         # as where the groups are in the token, comes from its settings; the tokens are used once and thrown away
         self.settings: oidc_provider_settings.OidcProviderSettings = settings
-        self._secrets: oidc_secret_store.OidcSecretStore = secrets
         self._transport: httpx.BaseTransport | None = transport
         self._metadata: ProviderMetadata | None = None
 
@@ -121,7 +119,7 @@ class OidcProvider:
         # finds out whether the provider can be used: its discovery document is fetched, which fails when the address
         # is wrong or the provider cannot be reached, and its secret has to be there
         self._get_metadata()
-        self._secrets.get_secret(self.settings.provider_name)
+        self._get_client_secret()
 
     # ------------------------------------------------------------------------------------------------------------------
     def begin(self, redirect_uri: str) -> LoginStart:
@@ -223,9 +221,18 @@ class OidcProvider:
         return self._metadata
 
     # ------------------------------------------------------------------------------------------------------------------
+    def _get_client_secret(self) -> str:
+        result: str = self.settings.client_secret or ""
+        if result == "":
+            raise auth_error.AuthError(
+                "invalid_request", f'The OIDC provider "{self.settings.provider_name}" has no client secret: enter it again.'
+            )
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
     def _exchange_code(self, metadata: ProviderMetadata, code: str, pending: PendingLogin) -> str:
         # trades the code for tokens at the provider's token endpoint and returns the id token
-        secret: str = self._secrets.get_secret(self.settings.provider_name)
+        secret: str = self._get_client_secret()
         form: dict[str, str] = {
             "grant_type": "authorization_code",
             "code": code,

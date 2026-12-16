@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request
-from quantgebra.auth.http import auth_gate
 
 from bearpond.protocol import types
+from .. import token_auth_gate
 from .. import repository
 from .. import commit_record
 from .. import transaction
@@ -17,12 +17,12 @@ router: APIRouter = APIRouter(
 def begin_transaction(
     repo_name: str,
     manifest: types.TransactionManifest,
-    found: auth_gate.RequestAuth = Depends(dependencies.require_write),
+    found: token_auth_gate.RequestAuth = Depends(dependencies.require_write),
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> types.BeginTransactionResponse:
-    # a person who is logged in is the author of what they commit, whatever the client says; the shared token has no
+    # an authenticated user is the author of what they commit, whatever the client says; the shared token has no
     # person behind it, so what the client says is kept
-    if found.session is not None:
+    if found.user is not None:
         manifest = manifest.model_copy(update={"user": found.actor.username})
     txn: transaction.Transaction = repo.begin_transaction(manifest)
     return types.BeginTransactionResponse(

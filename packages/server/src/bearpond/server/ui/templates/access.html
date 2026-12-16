@@ -3,7 +3,7 @@
 <div class="page-header">
     <div>
         <h1>Access</h1>
-        <p class="page-meta">How people log in, and what each group may do. A change that would leave nobody able to administer is refused.</p>
+        <p class="page-meta">How people log in, and what each role may do. A change that would leave nobody able to administer is refused.</p>
     </div>
 </div>
 {% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
@@ -13,7 +13,7 @@
 <div class="section-header"><h2>Rules</h2></div>
 <div class="table-card">
     <table>
-        <thead><tr><th>Group</th><th>May</th><th>Repository</th><th class="actions"></th></tr></thead>
+        <thead><tr><th>Role</th><th>May</th><th>Repository</th><th class="actions"></th></tr></thead>
         <tbody>
             {% for row in page.rule_rows %}
             <tr>

@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 import uvicorn
-from quantgebra.auth import auth_tool
 
+from . import auth_tool
 from . import config
 from . import server as server_module
 from .api import app as app_module
@@ -49,7 +49,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def cmd_auth(args: argparse.Namespace) -> int:
     # what the person who runs the server does when nobody can log in: the library's program, on the server's database
     srv: server_module.Server = server_module.configure(resolve_server_config(args.config_dir))
-    tool: auth_tool.AuthTool = auth_tool.AuthTool(srv.auth.system, srv.engine, print)
+    tool: auth_tool.AuthTool = auth_tool.AuthTool(srv.auth, srv.engine, print)
     exit_code: int = tool.run(args.auth_args)
     server_module.close()
     return exit_code

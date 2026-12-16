@@ -20,17 +20,17 @@ class Actor:
         username: str,
         display_name: str,
         issuer: str,
-        group_names: list[str],
+        role_names: list[str],
         grants: list[grant.Grant],
         catalog: permission_definition_catalog.PermissionDefinitionCatalog,
     ) -> None:
         # who is making the request, and what the rules say they may do; made again for every request from the user's
-        # groups, so it is never stored
+        # roles, so it is never stored
         self.user_id: str = user_id
         self.username: str = username
         self.display_name: str = display_name
         self.issuer: str = issuer
-        self.group_names: list[str] = group_names
+        self.role_names: list[str] = role_names
         self.grants: list[grant.Grant] = grants
         self.catalog: permission_definition_catalog.PermissionDefinitionCatalog = catalog
 

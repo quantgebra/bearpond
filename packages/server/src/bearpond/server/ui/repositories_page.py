@@ -3,10 +3,11 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth import auth_services
-from quantgebra.auth.http import auth_gate
+from sqlalchemy import orm
 
 from bearpond.protocol import types
+from .. import auth_services
+from .. import token_auth_gate
 from .. import commit_record
 from .. import object_record
 from .. import server as server_module
@@ -285,14 +286,15 @@ class RepositoriesPage(page_resource.PageResource):
         request: Request,
         query: str = Query("", alias="q"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # the repositories that the person may read, whose name has what was searched for in it, with the size and the
         # last commit of each; the totals are over all of them, not only the ones the search kept
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         all_rows: list[RepositoryRow] = []
-        for repo_name in server_module.get_server().list_repositories(services.session):
+        for repo_name in server_module.get_server().list_repositories(session):
             if found.actor.can(server_auth.PERMISSION_READ, repo_name):
-                row: RepositoryRow = self._make_repository_row(services, repo_name)
+                row: RepositoryRow = self._make_repository_row(session, repo_name)
                 all_rows.append(row)
 
         # the search only narrows the table
@@ -332,14 +334,15 @@ class RepositoriesPage(page_resource.PageResource):
         directory_path: str = Query("", alias="path"),
         cursor: str | None = None,
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # one repository as it is now: the directories and files under the directory that is browsed, a page of files
         # at a time, and the latest commits
-        found: auth_gate.RequestAuth = self._require_repository_reader(request, services, repo_name)
+        found: token_auth_gate.RequestAuth = self._require_repository_reader(request, services, session, repo_name)
         directory_path = directory_path.strip("/")
         prefix: str = f"{directory_path}/" if directory_path else ""
         directory_page: object_record.DirectoryPage = object_record.ObjectRecord.get_directory_page(
-            services.session, repo_name, prefix, _FILES_PER_PAGE, cursor
+            session, repo_name, prefix, _FILES_PER_PAGE, cursor
         )
         if directory_path and not directory_page.files and not directory_page.directories:
             raise page_resource.PageRefusedError(404, f"There is no directory {directory_path} in {repo_name}.")
@@ -361,13 +364,13 @@ class RepositoriesPage(page_resource.PageResource):
 
         # the latest commits, and the version that the repository is at
         commit_page: types.CommitHistoryPage = commit_record.CommitRecord.get_commit_page(
-            services.session, repo_name, _RECENT_COMMIT_COUNT
+            session, repo_name, _RECENT_COMMIT_COUNT
         )
         recent_commits: list[CommitRow] = []
         for commit in commit_page.records:
             commit_row: CommitRow = RepositoriesPage.make_commit_row(repo_name, commit)
             recent_commits.append(commit_row)
-        summary: RepositoryRow = self._make_repository_row(services, repo_name)
+        summary: RepositoryRow = self._make_repository_row(session, repo_name)
 
         model: RepositoryModel = RepositoryModel(
             name=repo_name,
@@ -397,11 +400,12 @@ class RepositoriesPage(page_resource.PageResource):
         repo_name: str,
         before_seq: int | None = Query(None, alias="before"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # the history of a repository, newest first, a page at a time
-        found: auth_gate.RequestAuth = self._require_repository_reader(request, services, repo_name)
+        found: token_auth_gate.RequestAuth = self._require_repository_reader(request, services, session, repo_name)
         commit_page: types.CommitHistoryPage = commit_record.CommitRecord.get_commit_page(
-            services.session, repo_name, _COMMITS_PER_PAGE, before_seq
+            session, repo_name, _COMMITS_PER_PAGE, before_seq
         )
         commits: list[CommitRow] = []
         for commit in commit_page.records:
@@ -434,11 +438,12 @@ class RepositoriesPage(page_resource.PageResource):
         repo_name: str,
         seq: int,
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         # one commit: who made it and why, what it changed, and where it sits in the chain of commits
-        found: auth_gate.RequestAuth = self._require_repository_reader(request, services, repo_name)
+        found: token_auth_gate.RequestAuth = self._require_repository_reader(request, services, session, repo_name)
         commit: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_seq(
-            services.session, repo_name, seq
+            session, repo_name, seq
         )
         if commit is None:
             raise page_resource.PageRefusedError(404, f"There is no commit {seq} in {repo_name}.")
@@ -490,17 +495,17 @@ class RepositoriesPage(page_resource.PageResource):
         return self._send("commit", head, model)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _make_repository_row(self, services: auth_services.AuthServices, repo_name: str) -> RepositoryRow:
+    def _make_repository_row(self, session: orm.Session, repo_name: str) -> RepositoryRow:
         # the version a repository is at, how much is in it now, and its last commit
-        seq: int = commit_record.CommitRecord.get_current_seq(services.session, repo_name)
+        seq: int = commit_record.CommitRecord.get_current_seq(session, repo_name)
         live_files: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_by_path(
-            services.session, repo_name
+            session, repo_name
         )
         byte_count: int = 0
         for file in live_files.values():
             byte_count += file.size
         head_commit: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_seq(
-            services.session, repo_name, seq
+            session, repo_name, seq
         )
         return RepositoryRow(
             name=repo_name,
@@ -515,13 +520,13 @@ class RepositoriesPage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     def _require_repository_reader(
-        self, request: Request, services: auth_services.AuthServices, repo_name: str
-    ) -> auth_gate.RequestAuth:
+        self, request: Request, services: auth_services.AuthServices, session: orm.Session, repo_name: str
+    ) -> token_auth_gate.RequestAuth:
         # somebody who may read the repository; whether there is one by that name is only said to them
-        found: auth_gate.RequestAuth = self._require_viewer(request, services)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         if not found.actor.can(server_auth.PERMISSION_READ, repo_name):
             raise page_resource.PageRefusedError(403, f"You may not read the repository {repo_name}.")
-        if repo_name not in server_module.get_server().list_repositories(services.session):
+        if repo_name not in server_module.get_server().list_repositories(session):
             raise page_resource.PageRefusedError(404, f"There is no repository named {repo_name}.")
         return found
 

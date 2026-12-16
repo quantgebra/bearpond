@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quantgebra-auth"
 version = "0.1.0"
-description = "Local and OIDC authentication, sessions, groups and grant rules for quantgebra's Python services"
+description = "Local and OIDC authentication, users and login sessions for quantgebra's Python services"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -20,15 +20,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-fastapi = [
-    "fastapi>=0.121",
-]
 postgres = [
     "psycopg[binary]>=3.2",
 ]
 dev = [
     "pytest>=8.0",
-    "fastapi>=0.121",
     "psycopg[binary]>=3.2",
     "testcontainers[postgres]>=4.13",
 ]
