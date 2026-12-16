@@ -45,6 +45,7 @@ bearpond = [
     "server/ui/templates/*.html",
     "server/ui/templates/icons/*.svg",
     "server/ui/static/*",
+    "server/skills/bearpond-server/SKILL.md",
     "server/py.typed",
     "server/migrations/script.py.mako",
 ]

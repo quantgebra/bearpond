@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import NamedTuple
 
 import sqlalchemy
 from pydantic import BaseModel
@@ -7,6 +8,20 @@ from sqlalchemy import orm
 from bearpond.protocol import types
 from . import base
 from . import repo_record
+
+
+# ======================================================================================================================
+class LiveStorageTotals(NamedTuple):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    file_count: int
+    byte_count: int
 
 
 # ======================================================================================================================
@@ -55,6 +70,18 @@ class ObjectRecord(base.Base):
         if record is not None:
             result = types.FileMetadata(path=record.path, sha256=types.Sha256(record.sha256), size=record.size)
         return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def get_live_storage_totals(session: orm.Session, repo_name: str) -> LiveStorageTotals:
+        # how many files are in the lake now and their combined byte size, computed in the database
+        statement: sqlalchemy.Select = sqlalchemy.select(
+            sqlalchemy.func.count(), sqlalchemy.func.coalesce(sqlalchemy.func.sum(ObjectRecord.size), 0)
+        ).where(ObjectRecord.repo_name == repo_name, ObjectRecord.removed_seq.is_(None))
+        row: sqlalchemy.Row | None = session.execute(statement).first()
+        file_count: int = int(row[0]) if row is not None else 0
+        byte_count: int = int(row[1]) if row is not None else 0
+        return LiveStorageTotals(file_count=file_count, byte_count=byte_count)
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod

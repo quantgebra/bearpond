@@ -116,7 +116,33 @@ class ServerClient:
     def list_repositories(self) -> list[str]:
         response: httpx.Response = self._client.get("/repos", headers=self._headers())
         self._raise_for_status(response)
-        return [entry["name"] for entry in response.json()]
+        names: list[str] = []
+        for raw_entry in response.json():
+            entry: types.RepositoryInfo = types.RepositoryInfo.model_validate(raw_entry)
+            names.append(entry.name)
+        return names
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def get_repository_summary(self) -> types.RepositorySummary:
+        response: httpx.Response = self._client.get(self._base, headers=self._headers())
+        self._raise_for_status(response)
+        result: types.RepositorySummary = types.RepositorySummary.model_validate_json(response.text)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def list_directory(
+        self, rel_path: str = "", limit: int = 1000, cursor: str | None = None
+    ) -> types.DirectoryListing:
+        # trailing slash ensures the server always answers with a directory listing rather than streaming a file
+        trimmed_path: str = rel_path.strip("/")
+        url_path: str = f"{self._base}/files/{trimmed_path}/" if trimmed_path else f"{self._base}/files/"
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor is not None:
+            params["cursor"] = cursor
+        response: httpx.Response = self._client.get(url_path, params=params, headers=self._headers())
+        self._raise_for_status(response)
+        result: types.DirectoryListing = types.DirectoryListing.model_validate_json(response.text)
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
     def create_repository(self, name: str) -> types.RepositoryInfo:

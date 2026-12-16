@@ -173,6 +173,11 @@ class BearpondClient:
         return self._load_config().server
 
     # ------------------------------------------------------------------------------------------------------------------
+    def get_repo_name(self) -> str:
+        # the name of the repository on the server that this workspace was cloned from
+        return self._load_config().repo
+
+    # ------------------------------------------------------------------------------------------------------------------
     def connect(self, token: str | None = None) -> server_client.ServerClient:
         # a ServerClient bound to the remote this workspace was cloned from
         config: WorkspaceConfig = self._load_config()

@@ -12,7 +12,7 @@ from starlette.status import (
 
 from .. import auth_router, repository, server as server_module, transaction, utils
 from ..ui import pages
-from . import commits, dependencies, files, health, manifest, repos, transactions, version
+from . import commits, dependencies, files, health, manifest, mcp, repos, skills, transactions, version
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -37,6 +37,8 @@ app.include_router(commits.router)
 app.include_router(transactions.router)
 app.include_router(manifest.router)
 app.include_router(files.router)
+app.include_router(mcp.router)
+app.include_router(skills.router)
 pages.mount_pages(app)
 
 

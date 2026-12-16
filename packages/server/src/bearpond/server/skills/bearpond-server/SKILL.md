@@ -1,0 +1,109 @@
+---
+name: bearpond-server
+description: >-
+  Configure, run, administer, and connect AI agents to a BearPond server (bearpond-server).
+  Use when writing server.yaml, starting or health-checking bearpond-server, configuring
+  SQLite or PostgreSQL storage, bootstrapping the first administrator, creating user invites
+  or password-reset links via bearpond-server auth, managing roles, OIDC providers, service
+  accounts, API keys, and repository grant rules, or connecting an MCP client to /mcp.
+---
+
+# BearPond Server Administration & MCP Guide (`bearpond-server`)
+
+`bearpond-server` hosts versioned data repositories over HTTP, a server-rendered administration and browsing Web UI, and a read-only Streamable HTTP MCP endpoint (`/mcp`) in a single FastAPI/Uvicorn process.
+
+## 1. Configuration (`server.yaml`) & Environment Variables
+
+Place `server.yaml` inside a configuration directory (`--config-dir DIR` or `$BEARPOND_CONFIG_DIR`). Relative paths inside `server.yaml` resolve against that config directory:
+
+```yaml
+# Metadata database (defaults to bearpond.sqlite in the config directory)
+db_path: bearpond.sqlite
+
+# Content-addressed sha256 object store (defaults to objects/ in the config directory)
+object_store_root: objects
+
+# Optional SQLAlchemy URL (overrides db_path; requires `bearpond-server[postgres]` for PostgreSQL)
+# Prefer passing credentials via $BEARPOND_DATABASE_URL rather than storing passwords on disk.
+# database_url: postgresql+psycopg://user:password@host:5432/bearpond
+
+auth:
+  mode: enforced                          # "none" (open local dev) or "enforced" (requires login / API key)
+  base_url: https://bearpond.example.com  # Public origin used for invite links and OIDC callbacks
+  session_duration_minutes: 480
+```
+
+Environment overrides read by `bearpond-server`:
+- `BEARPOND_CONFIG_DIR`: Default configuration folder when `--config-dir` is omitted.
+- `BEARPOND_DATABASE_URL`: Overrides `database_url` in `server.yaml` so DB credentials stay out of files.
+- `BEARPOND_TOKEN`: Optional static shared administrator bearer token (legacy/bootstrap automation).
+
+## 2. Running & Health-Checking the Server
+
+```bash
+bearpond-server serve --config-dir /path/to/config --host 127.0.0.1 --port 8000
+```
+
+- Database migrations (both `bearpond` and `auth` schemas) run automatically on startup.
+- Verify readiness with `GET /health` (unauthenticated; returns `{"status": "ok"}` once the server and database respond) and `GET /version`.
+
+## 3. Authentication, Roles & Recovery Commands
+
+When `auth.mode: enforced` is active:
+- **First startup:** If no users exist, startup creates a pending local `admin` account in the `administrators` role and logs a one-time `/invite/<token>` URL to stderr.
+- **CLI recovery on the server host** (when locked out or bootstrapping without UI access):
+  ```bash
+  bearpond-server auth --config-dir /path/to/config first-administrator
+  bearpond-server auth --config-dir /path/to/config create-invite alice --display-name "Alice" --role writers
+  bearpond-server auth --config-dir /path/to/config reset-link alice
+  ```
+- **Permissions & default roles:**
+  - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create repositories, manage users/roles/rules/providers).
+  - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
+  - Administrators manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers (`/admin/access`), and service accounts + `bp_...` API keys (`/account/keys`).
+
+## 4. Connecting MCP Clients (`POST /mcp`)
+
+Every `bearpond-server` exposes a **read-only** MCP Streamable HTTP endpoint at `/mcp` authenticated with `Authorization: Bearer bp_...` (using an API key created at `/account/keys`, or `$BEARPOND_TOKEN`).
+
+Example `mcp_config.json` (Streamable HTTP):
+```json
+{
+  "mcpServers": {
+    "bearpond": {
+      "url": "https://bearpond.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer bp_..."
+      }
+    }
+  }
+}
+```
+
+### Read-Only Tools Exposed by `/mcp`
+Each tool enforces the API key owner's `read` permissions:
+- `list_repositories`: All readable repositories with head `seq`, file count, byte size, and latest commit summary.
+- `get_repository_summary`: Current `seq`, file count, byte size, and latest commit summary for one `repo_name`.
+- `browse_repository`: S3-style subdirectories and files under `path` (`limit`, `cursor`).
+- `list_commits`: Keyset-paginated commit history (`limit`, `before_seq`).
+- `get_commit`: Full commit record and changed file lists (`added`, `removed`, `updated`) for a specific `seq`.
+
+**Writes and local file transfers intentionally stay out of `/mcp`.** Instruct data-writing or data-querying agents to use the `bearpond` client CLI (`bearpond clone`, `pull`, `add`, `rm`, `commit`, `revert`, `repo-create`) alongside the client skill (`bearpond skill install`).
+
+## 5. Downloading & Installing This Skill from a Running Server
+
+Users or operators can download this skill directly from any running BearPond server (via browser session or `Authorization: Bearer bp_...`):
+
+```bash
+# Download SKILL.md directly into a workspace's .agents/skills folder
+mkdir -p .agents/skills/bearpond-server
+curl -fsSL -H "Authorization: Bearer $BEARPOND_TOKEN" \
+  https://bearpond.example.com/skills/bearpond-server/SKILL.md \
+  -o .agents/skills/bearpond-server/SKILL.md
+
+# Or download the zip archive (extracts bearpond-server/SKILL.md)
+curl -fsSL -H "Authorization: Bearer $BEARPOND_TOKEN" \
+  https://bearpond.example.com/skills/bearpond-server.zip \
+  -o bearpond-server-skill.zip
+unzip -o bearpond-server-skill.zip -d .agents/skills
+```

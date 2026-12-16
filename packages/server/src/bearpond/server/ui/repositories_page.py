@@ -498,12 +498,9 @@ class RepositoriesPage(page_resource.PageResource):
     def _make_repository_row(self, session: orm.Session, repo_name: str) -> RepositoryRow:
         # the version a repository is at, how much is in it now, and its last commit
         seq: int = commit_record.CommitRecord.get_current_seq(session, repo_name)
-        live_files: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_by_path(
+        totals: object_record.LiveStorageTotals = object_record.ObjectRecord.get_live_storage_totals(
             session, repo_name
         )
-        byte_count: int = 0
-        for file in live_files.values():
-            byte_count += file.size
         head_commit: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_seq(
             session, repo_name, seq
         )
@@ -511,9 +508,9 @@ class RepositoriesPage(page_resource.PageResource):
             name=repo_name,
             href=RepositoriesPage.make_repository_href(repo_name),
             seq=seq,
-            file_count=len(live_files),
-            byte_count=byte_count,
-            size_text=format_size(byte_count),
+            file_count=totals.file_count,
+            byte_count=totals.byte_count,
+            size_text=format_size(totals.byte_count),
             committed_at=head_commit.committed_at if head_commit is not None else None,
             short_commit_hash=head_commit.commit_hash[:_SHORT_HASH_LENGTH] if head_commit is not None else None,
         )

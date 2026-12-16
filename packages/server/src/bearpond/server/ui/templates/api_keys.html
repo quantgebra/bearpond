@@ -3,8 +3,9 @@
 <div class="page-header">
     <div>
         <h1>API keys</h1>
-        <p class="page-meta">For scripts, the <code>bearpond</code> command line and CI, which get in without logging in</p>
+        <p class="page-meta">For scripts, the <code>bearpond</code> command line, MCP agents and CI, which get in without logging in</p>
     </div>
+    <a class="button" href="/skills/bearpond-server.zip">{% include "icons/download.svg" %}Server skill</a>
 </div>
 {% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
 {% if page.notice_message %}<p class="alert alert-notice" role="status">{{ page.notice_message }}</p>{% endif %}
@@ -27,6 +28,7 @@
 bearpond clone {{ page.base_url }}/REPO
 
 curl -H "Authorization: Bearer bp_…" {{ page.base_url }}/repos</pre>
+    <p class="muted">AI agents can browse repositories and commit history read-only over MCP at <code>{{ page.base_url }}/mcp</code> with the same <code>Authorization: Bearer bp_…</code> header, and you can download <a href="/skills/bearpond-server.zip">the server skill (.zip)</a> or <a href="/skills/bearpond-server/SKILL.md">SKILL.md</a> to install into <code>.agents/skills/</code>.</p>
 </section>
 <div class="section-header"><h2>Your keys</h2></div>
 <div class="table-card">

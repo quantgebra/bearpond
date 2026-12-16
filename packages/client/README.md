@@ -12,10 +12,13 @@ pip install bearpond
 
 ## Usage
 
-**Create a repository and clone it.** Workspaces are always bound to a remote repo — `clone` is the only way one comes into being, and afterwards no command needs a `--server` flag (the binding lives in `.bearpond/config.json`):
+**Inspect and clone a repository.** Before cloning, you can list repositories, inspect a repository's version and total size, or browse its directories without creating a local workspace. Workspaces are always bound to a remote repo — `clone` is the only way one comes into being, and afterwards no command needs a `--server` flag (the binding lives in `.bearpond/config.json`):
 
 ```bash
 bearpond repo-create http://localhost:8000/trades
+bearpond repo-list http://localhost:8000
+bearpond repo-info http://localhost:8000/trades
+bearpond ls http://localhost:8000/trades
 bearpond clone http://localhost:8000/trades ./trades
 cd trades
 
@@ -94,6 +97,14 @@ bearpond logout http://localhost:8000     # forgets the saved key (revoke it on 
 ```
 
 `login` checks the key against the server before saving it, in `~/.config/bearpond/credentials`: a JSON file with one key per server address, readable only by you (mode 600, in a folder of mode 700). Every command that talks to a server sends, in this order: `--token`, then `$BEARPOND_TOKEN`, then the key saved for the workspace's server. CI usually sets `BEARPOND_TOKEN` to a service account's key. A server can also be run with one shared token, in `BEARPOND_TOKEN` on both sides, whose holder is an administrator.
+
+**Agent skill.** The client ships with a bundled `SKILL.md` teaching coding agents how to discover, pull, query, stage, and commit datasets safely:
+
+```bash
+bearpond skill install                        # writes .agents/skills/bearpond/SKILL.md
+bearpond skill install --dir ~/.claude/skills # install to a custom skills directory
+bearpond skill show                           # print SKILL.md to stdout
+```
 
 
 ## More

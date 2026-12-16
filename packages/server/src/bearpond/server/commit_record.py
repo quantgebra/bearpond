@@ -57,6 +57,23 @@ class CommitRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def make_commit_summary(commit: types.CommitRecord) -> types.CommitSummary:
+        # a compact summary of one commit without the full file lists
+        result: types.CommitSummary = types.CommitSummary(
+            seq=commit.seq,
+            commit_hash=commit.commit_hash,
+            parent_commit_hash=commit.parent_commit_hash,
+            committed_at=commit.committed_at,
+            user=commit.user,
+            reason=commit.reason,
+            files_added_count=len(commit.added),
+            files_removed_count=len(commit.removed),
+            files_updated_count=len(commit.updated),
+        )
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def get_commit_by_txn_uuid(session: orm.Session, repo_name: str, txn_uuid: str) -> types.CommitRecord | None:
         return CommitRecord._get_commit_where(session, repo_name, CommitRecord.txn_uuid == txn_uuid)
 

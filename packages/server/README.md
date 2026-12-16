@@ -67,6 +67,7 @@ bearpond-server makes its web pages itself, from Jinja2 templates shipped in the
 |---|---|
 | `GET /repos` | list repositories |
 | `POST /repos` | create a repository (`{"name": …}`) |
+| `GET /repos/{repo}` | repository summary (`seq`, `file_count`, `byte_count`, `latest_commit`) |
 | `POST /repos/{repo}/transactions` | begin a transaction (declare added/removed/updated files, plus `user`/`reason`) |
 | `PUT /repos/{repo}/transactions/{txn_uuid}/files/{path}` | upload one declared file's content |
 | `POST /repos/{repo}/transactions/{txn_uuid}/commit` | commit (idempotent — safe to retry) |
@@ -75,6 +76,8 @@ bearpond-server makes its web pages itself, from Jinja2 templates shipped in the
 | `GET /repos/{repo}/manifest` | the current manifest (files, sha256, sizes, seq) |
 | `GET /repos/{repo}/commits` | commit history, newest first (`?limit=&before_seq=`) |
 | `GET /repos/{repo}/files/{path}` | download a file, or list a prefix (`?limit=&cursor=`) |
+| `POST /mcp` | read-only MCP Streamable HTTP endpoint (`Authorization: Bearer bp_…`) |
+| `GET /skills/bearpond-server.zip` | download the bundled `bearpond-server` agent skill archive (also `.../SKILL.md`) |
 
 Errors are JSON `{"detail": …}` with sensible statuses: 400 invalid, 401 unauthenticated, 404 unknown, 409 conflict with another writer.
 
