@@ -764,3 +764,45 @@ def test_cli_pull_with_query(
     assert (workdir / PATH_A).read_bytes() == CONTENT_A
     assert not (workdir / PATH_B).exists()
     assert bearpond_client.BearpondClient(workdir).status().query.groups == [["month=01"]]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_commit_preserves_original_error_when_rollback_abort_also_fails(source_dir: Path) -> None:
+    # if upload fails and the best-effort rollback abort also hits a transport/server failure, the caller must still see
+    # the primary upload failure rather than the secondary abort failure, and staged changes must stay intact
+    workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(source_dir)
+    workspace.add([source_dir / PATH_A])
+    seen_requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(f"{request.method} {request.url.path}")
+        response: httpx.Response
+        if request.url.path == "/version":
+            response = httpx.Response(
+                200, json={"protocol_version": types.PROTOCOL_VERSION, "server_version": "0.1.0"}
+            )
+        elif request.method == "POST":
+            response = httpx.Response(
+                200,
+                json={
+                    "txn_uuid": "txn-rollback-test",
+                    "added_files": [PATH_A],
+                    "removed_files": [],
+                    "updated_files": [],
+                },
+            )
+        elif request.method == "PUT":
+            response = httpx.Response(500, json={"detail": "primary upload failure"})
+        elif request.method == "DELETE":
+            raise httpx.ConnectError("secondary abort transport failure", request=request)
+        else:
+            response = httpx.Response(404, json={"detail": "unexpected route"})
+        return response
+
+    transport: httpx.MockTransport = httpx.MockTransport(handler)
+    with server_client.ServerClient("http://test", conftest.REPO_NAME, transport=transport) as failing_server:
+        with pytest.raises(server_client.BearpondError, match="primary upload failure"):
+            workspace.commit(failing_server, message="should surface primary upload error")
+
+    assert f"DELETE /repos/{conftest.REPO_NAME}/transactions/txn-rollback-test" in seen_requests
+    assert (source_dir / bearpond_client.STATE_DIR_NAME / bearpond_client.STAGED_NAME).exists()

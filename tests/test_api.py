@@ -53,10 +53,87 @@ def test_begin_with_empty_manifest_is_400(api: httpx.Client) -> None:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_upload_and_abort_unknown_transaction_are_404(api: httpx.Client) -> None:
+def test_upload_unknown_transaction_is_404(api: httpx.Client) -> None:
     base: str = f"/repos/{conftest.REPO_NAME}/transactions/no-such-txn"
     assert api.put(f"{base}/files/{HIVE_PATH}", content=CONTENT).status_code == 404
-    assert api.delete(base).status_code == 404
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_abort_is_idempotent_across_open_repeated_committed_and_unknown(api: httpx.Client) -> None:
+    # unknown transaction abort is a clean no-op
+    assert api.delete(f"/repos/{conftest.REPO_NAME}/transactions/no-such-txn").status_code == 204
+
+    # aborting an open transaction drops it, and a retried abort still returns 204
+    open_txn_uuid: types.TxnUuid = begin_add(api, HIVE_PATH, CONTENT)
+    assert api.delete(f"/repos/{conftest.REPO_NAME}/transactions/{open_txn_uuid}").status_code == 204
+    assert api.get(f"/repos/{conftest.REPO_NAME}/transactions/{open_txn_uuid}").status_code == 404
+    assert api.delete(f"/repos/{conftest.REPO_NAME}/transactions/{open_txn_uuid}").status_code == 204
+
+    # aborting an already-committed transaction returns 204 without disturbing the committed state
+    committed_txn_uuid: types.TxnUuid = begin_add(api, HIVE_PATH, CONTENT)
+    upload_response: httpx.Response = api.put(
+        f"/repos/{conftest.REPO_NAME}/transactions/{committed_txn_uuid}/files/{HIVE_PATH}", content=CONTENT
+    )
+    assert upload_response.status_code == 200
+    commit_response: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions/{committed_txn_uuid}/commit"
+    )
+    assert commit_response.status_code == 200
+    assert api.delete(f"/repos/{conftest.REPO_NAME}/transactions/{committed_txn_uuid}").status_code == 204
+    manifest_response: httpx.Response = api.get(f"/repos/{conftest.REPO_NAME}/manifest")
+    assert manifest_response.status_code == 200
+    assert manifest_response.json()["seq"] == 1
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_begin_classifies_stale_lake_as_409_and_noop_as_400(api: httpx.Client) -> None:
+    missing_meta: dict[str, object] = conftest.file_meta(HIVE_PATH, CONTENT).model_dump()
+    missing_update: dict[str, object] = {
+        "path": HIVE_PATH,
+        "old_sha256": conftest.sha256_hex(CONTENT),
+        "old_size": len(CONTENT),
+        "new_sha256": conftest.sha256_hex(OTHER_CONTENT),
+        "new_size": len(OTHER_CONTENT),
+    }
+
+    # removing or updating a path absent from the lake reflects a stale view -> 409
+    remove_missing: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions", json={"added": [], "removed": [missing_meta]}
+    )
+    assert remove_missing.status_code == 409
+    update_missing: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions", json={"added": [], "removed": [], "updated": [missing_update]}
+    )
+    assert update_missing.status_code == 409
+
+    # once the file exists, byte-identical re-adds and identical updates are no-ops -> 400, while differing hashes -> 409
+    commit_via_api(api, HIVE_PATH, CONTENT)
+    noop_readd: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions", json={"added": [missing_meta], "removed": []}
+    )
+    assert noop_readd.status_code == 400
+    conflicting_add: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions",
+        json={"added": [conftest.file_meta(HIVE_PATH, OTHER_CONTENT).model_dump()], "removed": []},
+    )
+    assert conflicting_add.status_code == 409
+    noop_update: httpx.Response = api.post(
+        f"/repos/{conftest.REPO_NAME}/transactions",
+        json={
+            "added": [],
+            "removed": [],
+            "updated": [
+                {
+                    "path": HIVE_PATH,
+                    "old_sha256": conftest.sha256_hex(CONTENT),
+                    "old_size": len(CONTENT),
+                    "new_sha256": conftest.sha256_hex(CONTENT),
+                    "new_size": len(CONTENT),
+                }
+            ],
+        },
+    )
+    assert noop_update.status_code == 400
 
 
 # ----------------------------------------------------------------------------------------------------------------------

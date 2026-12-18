@@ -132,9 +132,9 @@ class Repository:
         # verify removed paths
         for removed_file in removed:
             current_for_removal: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, removed_file.path)
-            # removed path must correspond to an existing path
+            # a missing removal target means the client's view of the lake is stale
             if current_for_removal is None:
-                raise transaction.TransactionValidationError(
+                raise transaction.TransactionConflictError(
                     f"cannot remove a path that doesn't exist in the lake: {removed_file.path}"
                 )
             # the hash of existing path must match hash specified to be removed
@@ -149,22 +149,23 @@ class Repository:
             existing: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, added_file.path)
             # added path must not already exist in repository
             if existing is not None:
-                if existing.sha256 != added_file.sha256:
+                if existing.sha256 == added_file.sha256:
+                    # re-adding identical content would change nothing — a no-op commit is a malformed request
+                    raise transaction.TransactionValidationError(
+                        f"{added_file.path} already exists in the lake with identical content — re-adding it is a no-op"
+                    )
+                else:
                     raise transaction.TransactionConflictError(
                         f"{added_file.path} already exists in the lake with different content — "
                         f"remove it before adding new content"
                     )
-                # re-adding identical content would change nothing — a no-op commit is a client bug, not a success
-                raise transaction.TransactionConflictError(
-                    f"{added_file.path} already exists in the lake with identical content — re-adding it is a no-op"
-                )
         
         # verify updated paths
         for updated_file in updated:
             current_for_update: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, updated_file.path)
-            # updated path must correspond to existing file in repository
+            # a missing update target means the client's view of the lake is stale
             if current_for_update is None:
-                raise transaction.TransactionValidationError(
+                raise transaction.TransactionConflictError(
                     f"cannot update a path that doesn't exist in the lake: {updated_file.path}"
                 )
             # the hash of the existing file must match the expected hash in the transaction
@@ -297,9 +298,8 @@ class Repository:
     
     # ------------------------------------------------------------------------------------------------------------------
     def abort(self, txn: transaction.Transaction) -> None:
-        # TODO: MBZ: 20260826: Perhaps we should remove the added objects? I suppose GC will do that
-        # objects uploaded for this transaction are left in the store as orphans — a background GC reclaims any
-        # object not referenced by a committed manifest. This keeps abort simple and stateless.
+        # objects uploaded for this transaction are left in the store as orphans until garbage collection reclaims any
+        # object not referenced by a committed manifest; this keeps abort simple and stateless
         transaction_record.TransactionRecord.delete_by_txn_uuid(self.session, self.name, txn.txn_uuid)
     
     # ------------------------------------------------------------------------------------------------------------------
@@ -408,24 +408,25 @@ class Repository:
         removed_paths: set[str] = {f.path for f in txn.removed}
         updated_paths: set[str] = {f.path for f in txn.updated}
         for path in added_paths & removed_paths:
-            raise transaction.TransactionConflictError(f"path cannot be both added and removed: {path}")
+            raise transaction.TransactionValidationError(f"path cannot be both added and removed: {path}")
         for path in added_paths & updated_paths:
-            raise transaction.TransactionConflictError(f"path cannot be both added and updated: {path}")
+            raise transaction.TransactionValidationError(f"path cannot be both added and updated: {path}")
         for path in removed_paths & updated_paths:
-            raise transaction.TransactionConflictError(f"path cannot be both removed and updated: {path}")
+            raise transaction.TransactionValidationError(f"path cannot be both removed and updated: {path}")
         
-        # an added path must not be live at all — different content requires a remove first, identical content is a
-        # no-op, and both are rejected: every recorded commit changes the lake by construction
+        # an added path must not be live at all — different content is a conflict against the lake, identical content
+        # is a no-op validation failure, and both are rejected: every recorded commit changes the lake by construction
         for added_file in txn.added:
             if added_file.path in current_path_2_metadata:
-                if current_path_2_metadata[added_file.path].sha256 != added_file.sha256:
+                if current_path_2_metadata[added_file.path].sha256 == added_file.sha256:
+                    raise transaction.TransactionValidationError(
+                        f"{added_file.path} already exists in the lake with identical content — re-adding it is a no-op"
+                    )
+                else:
                     raise transaction.TransactionConflictError(
                         f"{added_file.path} already exists in the lake with different content — "
                         f"remove it before adding new content"
                     )
-                raise transaction.TransactionConflictError(
-                    f"{added_file.path} already exists in the lake with identical content — re-adding it is a no-op"
-                )
         
         # a removal is only safe against the exact content the client observed when it decided to remove
         for removed_file in txn.removed:
@@ -448,7 +449,7 @@ class Repository:
                     f"update is only safe against the exact content that was observed"
                 )
             if updated_file.old_sha256 == updated_file.new_sha256:
-                raise transaction.TransactionConflictError(
+                raise transaction.TransactionValidationError(
                     f"{updated_file.path} old and new content are identical — updating it is a no-op"
                 )
     

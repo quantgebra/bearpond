@@ -150,14 +150,14 @@ def test_commit_removal_unmaps_path_but_keeps_object(repo: repository.Repository
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_commit_conflicts_when_identical_content_landed_since_begin(repo: repository.Repository) -> None:
+def test_commit_rejects_noop_when_identical_content_landed_since_begin(repo: repository.Repository) -> None:
     # the path was free at begin time, but another commit has since landed the very same content there —
     # committing now would change nothing, so it's rejected as a no-op rather than recorded
     txn: transaction.Transaction = begin_add(repo, HIVE_PATH, CONTENT)
     conftest.upload_bytes(repo, txn, HIVE_PATH, CONTENT)
     conftest.commit_files(repo, {HIVE_PATH: CONTENT})
 
-    with pytest.raises(transaction.TransactionConflictError, match="no-op"):
+    with pytest.raises(transaction.TransactionValidationError, match="no-op"):
         repo.commit(txn)
 
 
@@ -184,7 +184,8 @@ def test_abort_clears_transaction_state_but_leaves_orphan_object(repo: repositor
     txn: transaction.Transaction = begin_add(repo, HIVE_PATH, CONTENT)
     conftest.upload_bytes(repo, txn, HIVE_PATH, CONTENT)
     repo.abort(txn)
-    # the transaction state is gone but the object remains in the content-addressed store as an orphan
+    repo.abort(txn)
+    # the transaction state is gone (and repeat aborts are safe) while the object remains in the store as an orphan
     assert repo.get_transaction(txn.txn_uuid) is None
     assert repo.object_store.contains_address(conftest.sha256_hex(CONTENT))
 
@@ -251,7 +252,7 @@ def test_update_rejects_wrong_old_content_at_begin(repo: repository.Repository) 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_update_rejects_missing_path_at_begin(repo: repository.Repository) -> None:
-    with pytest.raises(transaction.TransactionValidationError, match="cannot update a path that doesn't exist"):
+    with pytest.raises(transaction.TransactionConflictError, match="cannot update a path that doesn't exist"):
         begin_update(repo, HIVE_PATH, CONTENT, OTHER_CONTENT)
 
 

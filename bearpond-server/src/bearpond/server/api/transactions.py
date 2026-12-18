@@ -102,8 +102,10 @@ def abort_transaction(
     txn_uuid: types.TxnUuid,
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> None:
-    txn: transaction.Transaction = _require_open_transaction(repo, txn_uuid)
-    repo.abort(txn)
+    # abort is idempotent: retrying an abort, or aborting an already-committed or unknown id, has nothing left to clean up
+    txn: transaction.Transaction | None = repo.get_transaction(txn_uuid)
+    if txn is not None:
+        repo.abort(txn)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -118,7 +120,7 @@ def revert(
 
 # ----------------------------------------------------------------------------------------------------------------------
 def _require_open_transaction(repo: repository.Repository, txn_uuid: types.TxnUuid) -> transaction.Transaction:
-    # upload and abort cannot do anything without an open transaction, so an unknown id is a 404 here
+    # upload cannot do anything without an open transaction, so an unknown id is a 404 here
     result: transaction.Transaction | None = repo.get_transaction(txn_uuid)
     if result is None:
         raise transaction.TransactionNotFoundError(f"unknown transaction: {txn_uuid}")

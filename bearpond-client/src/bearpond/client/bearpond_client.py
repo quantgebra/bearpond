@@ -543,8 +543,12 @@ class BearpondClient:
             server.upload_files(txn_uuid, files)
             result = server.commit(txn_uuid)
         except Exception:
-            # best-effort cleanup — an upload failure or interrupted commit shouldn't leave an orphaned transaction
-            server.abort(txn_uuid)
+            # best-effort cleanup — an upload failure or interrupted commit shouldn't leave an orphaned transaction,
+            # and a failed abort must not mask the original upload or commit failure
+            try:
+                server.abort(txn_uuid)
+            except Exception:
+                pass
             raise
         
         # the workspace now represents the seq this commit produced — fetch the manifest verbatim from the server

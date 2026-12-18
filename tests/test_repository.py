@@ -75,7 +75,7 @@ def test_begin_rejects_add_remove_overlap(repo: repository.Repository) -> None:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_begin_rejects_removal_of_missing_path(repo: repository.Repository) -> None:
-    with pytest.raises(transaction.TransactionValidationError, match="doesn't exist"):
+    with pytest.raises(transaction.TransactionConflictError, match="doesn't exist"):
         begin(repo, removed=[conftest.file_meta(HIVE_PATH, CONTENT)])
 
 
@@ -96,9 +96,9 @@ def test_begin_rejects_add_colliding_with_different_content(repo: repository.Rep
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_begin_rejects_byte_identical_readd(repo: repository.Repository) -> None:
-    # re-adding exactly what's already there would commit nothing — a no-op is a client bug, not a success
+    # re-adding exactly what's already there would commit nothing — a no-op is a malformed request, not a success
     conftest.commit_files(repo, {HIVE_PATH: CONTENT})
-    with pytest.raises(transaction.TransactionConflictError, match="no-op"):
+    with pytest.raises(transaction.TransactionValidationError, match="no-op"):
         begin(repo, added=[conftest.file_meta(HIVE_PATH, CONTENT)])
 
 
