@@ -6,13 +6,13 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import login_session_record
-from quantgebra.auth.core import user_record
-from quantgebra.auth.local import local_authentication
-from quantgebra.auth.oidc import oidc_provider
-from quantgebra.auth.oidc import oidc_provider_record
-from quantgebra.auth_http import oidc_login_flow
+from barnowl.auth.core import auth_error
+from barnowl.auth.core import login_session_record
+from barnowl.auth.core import user_record
+from barnowl.auth.local import local_authentication
+from barnowl.auth.oidc import oidc_provider
+from barnowl.auth.oidc import oidc_provider_record
+from barnowl.http import oidc_login_flow
 from sqlalchemy import orm
 from starlette.status import (
     HTTP_204_NO_CONTENT,

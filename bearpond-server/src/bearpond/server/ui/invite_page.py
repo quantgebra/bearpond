@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import login_session_record
-from quantgebra.auth.local import local_authentication
+from barnowl.auth.core import auth_error
+from barnowl.auth.core import login_session_record
+from barnowl.auth.local import local_authentication
 from starlette.status import HTTP_303_SEE_OTHER
 
 from .. import auth_services

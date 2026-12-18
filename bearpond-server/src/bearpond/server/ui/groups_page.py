@@ -3,9 +3,9 @@ from collections.abc import Callable
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.oidc import oidc_provider_record
-from quantgebra.rbac import role_service
+from barnowl.auth.core import auth_error
+from barnowl.auth.oidc import oidc_provider_record
+from barnowl.rbac import role_service
 from starlette.status import HTTP_303_SEE_OTHER
 
 from .. import auth_services

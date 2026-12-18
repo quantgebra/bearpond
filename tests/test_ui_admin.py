@@ -5,8 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from quantgebra.auth.local import local_authentication
-from quantgebra.auth.oidc import oidc_provider_record
+from barnowl.auth.local import local_authentication
+from barnowl.auth.oidc import oidc_provider_record
 
 import conftest
 from bearpond.server import config

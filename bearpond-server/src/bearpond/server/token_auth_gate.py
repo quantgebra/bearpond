@@ -1,12 +1,12 @@
 from typing import NamedTuple
 
 from fastapi import HTTPException, Request
-from quantgebra.auth.core import login_session_record
-from quantgebra.auth.core import token_secrets
-from quantgebra.auth.core import user_record
-from quantgebra.auth_http import api_key_gate
-from quantgebra.auth_http import login_session_gate
-from quantgebra.auth_http import session_cookie
+from barnowl.auth.core import login_session_record
+from barnowl.auth.core import token_secrets
+from barnowl.auth.core import user_record
+from barnowl.http import api_key_gate
+from barnowl.http import login_session_gate
+from barnowl.http import session_cookie
 from starlette.status import HTTP_403_FORBIDDEN
 
 from . import auth_services

@@ -5,12 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import sqlalchemy
-from quantgebra.auth.local import local_authentication
-from quantgebra.auth.local import login_throttle
-from quantgebra.auth.oidc import oidc_provider_record
-from quantgebra.auth.oidc import oidc_providers
-from quantgebra.rbac import role_record
-from quantgebra.rbac import user_role_record
+from barnowl.auth.local import local_authentication
+from barnowl.auth.local import login_throttle
+from barnowl.auth.oidc import oidc_provider_record
+from barnowl.auth.oidc import oidc_providers
+from barnowl.rbac import role_record
+from barnowl.rbac import user_role_record
 from sqlalchemy import orm
 from sqlalchemy import exc as sqlalchemy_exc
 

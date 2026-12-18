@@ -3,7 +3,7 @@ from pathlib import Path
 import sqlalchemy
 from alembic import command
 from alembic.config import Config
-from quantgebra.auth.core import auth_schema
+from barnowl.auth.core import auth_schema
 
 from . import base
 
@@ -17,7 +17,7 @@ def get_metadata() -> sqlalchemy.MetaData:
     from . import auth_settings_record, commit_record, object_record, repo_record, transaction_record  # noqa: F401
     from . import transaction_uploaded_file_record  # noqa: F401
     from .permissions import grant_rule_record  # noqa: F401
-    from quantgebra.rbac import role_mapping_record, role_record, user_role_record  # noqa: F401
+    from barnowl.rbac import role_mapping_record, role_record, user_role_record  # noqa: F401
 
     return base.Base.metadata
 

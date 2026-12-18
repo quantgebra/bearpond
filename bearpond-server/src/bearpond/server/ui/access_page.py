@@ -6,12 +6,12 @@ import pydantic
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.oidc import oidc_provider_record
-from quantgebra.auth.oidc import oidc_provider_settings
-from quantgebra.auth.oidc import oidc_settings
-from quantgebra.rbac import role_mapping_record
-from quantgebra.rbac import role_record
+from barnowl.auth.core import auth_error
+from barnowl.auth.oidc import oidc_provider_record
+from barnowl.auth.oidc import oidc_provider_settings
+from barnowl.auth.oidc import oidc_settings
+from barnowl.rbac import role_mapping_record
+from barnowl.rbac import role_record
 from sqlalchemy import orm
 from starlette.status import HTTP_303_SEE_OTHER
 

@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.rbac import role_mapping_record
-from quantgebra.rbac import role_record
+from barnowl.auth.core import auth_error
+from barnowl.rbac import role_mapping_record
+from barnowl.rbac import role_record
 from sqlalchemy import orm
 
 from . import auth_config

@@ -5,9 +5,9 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from quantgebra.auth.local import local_authentication
-from quantgebra.rbac import role_record
-from quantgebra.rbac import user_role_record
+from barnowl.auth.local import local_authentication
+from barnowl.rbac import role_record
+from barnowl.rbac import user_role_record
 
 import conftest
 from bearpond.server import config

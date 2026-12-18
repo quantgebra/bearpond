@@ -46,7 +46,7 @@ auth:
   secrets_dir: auth-secrets               # legacy file secrets to import into provider records when empty
 ```
 
-Authentication comes from [`quantgebra-auth`](https://github.com/quantgebra/bearpond/tree/main/quantgebra-auth), with roles in `quantgebra-rbac` and FastAPI integration in `quantgebra-auth-http`. OIDC client secrets and pending logins are stored in the database.
+Authentication comes from [`barnowl-auth`](https://github.com/quantgebra/barnowl-py), with roles in `barnowl-rbac` and FastAPI integration in `barnowl-http`. OIDC client secrets and pending logins are stored in the database.
 
 - **First administrator.** A server with no accounts makes the account `admin` when it starts and writes a one-time link to its log: open it to choose the password. The link is made again on every start until it has been used.
 - **When nobody can log in,** the person who runs the server makes links on the server's machine, with the same config folder: `bearpond-server auth --config-dir DIR first-administrator` (a new link for `admin`), `... create-invite NAME` (a new account), and `... reset-link NAME` (a new password).

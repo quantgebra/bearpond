@@ -3,10 +3,10 @@ from datetime import datetime, timezone
 from typing import Callable
 
 import sqlalchemy
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.local import local_authentication
-from quantgebra.rbac import role_record
-from quantgebra.rbac import user_role_record
+from barnowl.auth.core import auth_error
+from barnowl.auth.local import local_authentication
+from barnowl.rbac import role_record
+from barnowl.rbac import user_role_record
 from sqlalchemy import orm
 
 from . import auth_services

@@ -3,8 +3,8 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import token_secrets
+from barnowl.auth.core import auth_error
+from barnowl.auth.core import token_secrets
 
 from .. import auth_services
 from .. import token_auth_gate

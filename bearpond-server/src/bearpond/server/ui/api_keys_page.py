@@ -3,13 +3,13 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth.apikey import api_key_authentication
-from quantgebra.auth.apikey import api_key_record
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import auth_service
-from quantgebra.auth.core import user_record
-from quantgebra.rbac import role_record
-from quantgebra.rbac import user_role_record
+from barnowl.auth.apikey import api_key_authentication
+from barnowl.auth.apikey import api_key_record
+from barnowl.auth.core import auth_error
+from barnowl.auth.core import auth_service
+from barnowl.auth.core import user_record
+from barnowl.rbac import role_record
+from barnowl.rbac import user_role_record
 from starlette.status import HTTP_303_SEE_OTHER
 
 from .. import auth_services

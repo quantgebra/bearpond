@@ -12,9 +12,9 @@ license-files = ["LICENSE", "NOTICE"]
 readme = "README.md"
 dependencies = [
     "bearpond-protocol",
-    "quantgebra-auth",
-    "quantgebra-rbac",
-    "quantgebra-auth-http",
+    "barnowl-auth",
+    "barnowl-rbac",
+    "barnowl-http",
     "sqlalchemy>=2.0.45",
     "alembic>=1.17",
     "fastapi>=0.121",
@@ -30,7 +30,7 @@ bearpond-server = "bearpond.server.cli:main"
 
 [project.optional-dependencies]
 postgres = [
-    "quantgebra-auth[postgres]",
+    "barnowl-auth[postgres]",
 ]
 dev = [
     "types-PyYAML",

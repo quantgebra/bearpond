@@ -3,10 +3,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
-from quantgebra.auth.core import auth_error
-from quantgebra.auth.core import login_session_record
-from quantgebra.auth.oidc import oidc_provider
-from quantgebra.auth.oidc import oidc_provider_record
+from barnowl.auth.core import auth_error
+from barnowl.auth.core import login_session_record
+from barnowl.auth.oidc import oidc_provider
+from barnowl.auth.oidc import oidc_provider_record
 from starlette.status import HTTP_303_SEE_OTHER
 
 from .. import auth_router

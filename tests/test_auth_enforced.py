@@ -4,13 +4,13 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from quantgebra.auth.apikey import api_key_authentication
-from quantgebra.auth.core import login_session_record
-from quantgebra.auth.core import user_record
-from quantgebra.auth.local import local_authentication
-from quantgebra.rbac import role_record
-from quantgebra.rbac import role_service
-from quantgebra.rbac import user_role_record
+from barnowl.auth.apikey import api_key_authentication
+from barnowl.auth.core import login_session_record
+from barnowl.auth.core import user_record
+from barnowl.auth.local import local_authentication
+from barnowl.rbac import role_record
+from barnowl.rbac import role_service
+from barnowl.rbac import user_role_record
 
 import conftest
 from bearpond.protocol import types

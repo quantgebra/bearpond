@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import orm
-from quantgebra.auth.apikey import api_key_authentication
-from quantgebra.auth.core import user_record
-from quantgebra.rbac import role_record
-from quantgebra.rbac import user_role_record
+from barnowl.auth.apikey import api_key_authentication
+from barnowl.auth.core import user_record
+from barnowl.rbac import role_record
+from barnowl.rbac import user_role_record
 
 import conftest
 from bearpond.client import cli

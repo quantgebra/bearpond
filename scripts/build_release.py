@@ -16,10 +16,12 @@ RELEASE_NAME: str = "bearpond-server"
 # what the server is made of, with the PostgreSQL driver, so that one release runs on SQLite and on PostgreSQL alike
 PACKAGE_SPECS: list[str] = [
     "bearpond-protocol",
-    "quantgebra-auth",
-    "quantgebra-rbac",
-    "quantgebra-auth-http",
     "bearpond-server[postgres]",
+]
+LOCAL_BARNOWL_SPECS: list[str] = [
+    "barnowl-auth",
+    "barnowl-rbac",
+    "barnowl-http",
 ]
 LICENSE_NAMES: list[str] = ["LICENSE", "NOTICE"]
 # what the release's Python says about itself, asked of that Python rather than of the one that runs this script
@@ -121,6 +123,10 @@ def build_release(python_path: Path, output_dir: Path) -> Path:
         python_info: PythonInfo = read_python_info(build_python)
         wheels_dir: Path = stage_dir / "wheels"
         package_paths: list[str] = []
+        sibling_barnowl_root: Path = REPO_ROOT.parent / "barnowl-py"
+        if sibling_barnowl_root.is_dir():
+            for barnowl_spec in LOCAL_BARNOWL_SPECS:
+                package_paths.append(str(sibling_barnowl_root / barnowl_spec))
         for package_spec in PACKAGE_SPECS:
             package_paths.append(str(REPO_ROOT / package_spec))
         pip_command: list[str] = [str(build_python), "-m", "pip", "--disable-pip-version-check", "wheel", "--quiet"]

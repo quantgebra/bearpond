@@ -82,16 +82,13 @@ Full instructions live with each package, see below.
 
 ## Packages
 
-bearpond has three core distributions: client, server and the wire protocol they share. Three additional libraries separate authentication, role-based access control, and FastAPI authentication integration.
+bearpond has three distributions: client, server and the wire protocol they share. Authentication, role-based access control, and FastAPI gates come from `barnowl-py` (`barnowl-auth`, `barnowl-rbac`, `barnowl-http`).
 
 | Package | PyPI name | What it is |
 |---|---|---|
 | [`bearpond-client`](bearpond-client) | `bearpond` | workspace client and CLI: add, rm, commit, pull, revert, status, log |
 | [`bearpond-server`](bearpond-server) | `bearpond-server` | FastAPI server, metadata and object stores, web UI, HTTP API, configuration |
 | [`bearpond-protocol`](bearpond-protocol) | `bearpond-protocol` | the wire format shared by client and server |
-| [`quantgebra-auth`](quantgebra-auth) | `quantgebra-auth` | local and OIDC authentication, users, login sessions and API keys |
-| [`quantgebra-rbac`](quantgebra-rbac) | `quantgebra-rbac` | roles, user memberships and provider-group mappings |
-| [`quantgebra-auth-http`](quantgebra-auth-http) | `quantgebra-auth-http` | FastAPI session/API-key gates, cookies and OIDC login flows |
 
 ## How it works
 
@@ -111,16 +108,13 @@ Layout of this repo:
 bearpond-protocol/src/bearpond/protocol/      # the wire protocol shared by server and client (bearpond-protocol on PyPI)
 bearpond-server/src/bearpond/server/          # FastAPI app, repository, transaction, metadata store, object store, web pages (bearpond-server)
 bearpond-client/src/bearpond/client/          # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
-quantgebra-auth/src/quantgebra/auth/          # local and OIDC authentication, users, login sessions, API keys (quantgebra-auth)
-quantgebra-rbac/src/quantgebra/rbac/          # roles, user memberships, provider-group mappings (quantgebra-rbac)
-quantgebra-auth-http/src/quantgebra/auth_http/ # FastAPI session/API-key gates, cookies, OIDC login flows (quantgebra-auth-http)
 tests/                                        # pytest suite (domain, API, client end-to-end) — spans the packages
 ```
 
 ## Development
 
 ```bash
-pip install -e bearpond-protocol -e "bearpond-server[dev]" -e "bearpond-client[dev]" -e "quantgebra-auth[dev]" -e quantgebra-rbac -e quantgebra-auth-http
+pip install -e ../barnowl-py/barnowl-auth -e ../barnowl-py/barnowl-rbac -e ../barnowl-py/barnowl-http -e bearpond-protocol -e "bearpond-server[dev]" -e "bearpond-client[dev]"
 python -m pytest        # domain, API over live HTTP, end-to-end client flows
 ```
 

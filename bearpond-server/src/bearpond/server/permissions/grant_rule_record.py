@@ -1,6 +1,6 @@
 import sqlalchemy
-from quantgebra.auth.core import base
-from quantgebra.rbac import role_record
+from barnowl.auth.core import base
+from barnowl.rbac import role_record
 from sqlalchemy import orm
 
 from . import grant

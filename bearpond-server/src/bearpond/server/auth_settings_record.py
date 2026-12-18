@@ -1,5 +1,5 @@
 import sqlalchemy
-from quantgebra.auth.core import base
+from barnowl.auth.core import base
 from sqlalchemy import orm
 
 from . import auth_config
