@@ -33,9 +33,12 @@ bearpond clone http://localhost:8000/trades ./trades-2024-01 --query month=01
 bearpond add ./out/year=2024            # a directory expands to the files beneath it
 bearpond add ./out/year=2024/month=01/part.parquet  # re-adding a tracked file stages an update
 bearpond add ./out/year=2024/month=01/data.csv      # CSV, JSON, ORC, raw text, etc. are all valid
+bearpond add -A                         # stage additions, updates, and deletions across the workspace
+bearpond add -A ./out/year=2024         # reconcile additions, updates, and deletions under a directory
 bearpond rm ./out/year=2024/month=01/part.parquet   # stage a removal (offline, like add)
 bearpond status                         # staged add/remove/update / untracked / modified / missing / pending
 bearpond commit -m "january trades"     # begin + upload + commit as one short transaction
+bearpond commit --if-staged -m "daily sync"  # exit 0 without server contact when nothing is staged
 bearpond log --limit 10                 # commit history: hash, seq, author, message
 ```
 

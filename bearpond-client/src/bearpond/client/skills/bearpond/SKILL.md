@@ -112,11 +112,15 @@ bearpond repo-create https://bearpond.example.com/new-dataset
 bearpond add ./year=2026/month=12/bars.parquet
 bearpond rm ./year=2026/month=11/obsolete.parquet
 
+# Or reconcile all additions, updates, and deletions across the workspace (or under given paths) at once
+bearpond add -A
+
 # Verify staged additions/updates/removals and check for drift
 bearpond status
 
-# Upload all staged files and atomically advance the repository seq
+# Upload all staged files and atomically advance the repository seq (--if-staged exits 0 when nothing is staged)
 bearpond commit -m "ingest 2026-12 daily bars"
+bearpond commit --if-staged -m "nightly sync"
 ```
 
 If `commit` fails with `409 Conflict`, another writer modified one of the same paths since your workspace's base `seq`. Run `bearpond pull` (after setting aside local edits if needed), re-apply your changes, and commit again.

@@ -299,3 +299,105 @@ def test_status_reports_staged_untracked_modified_and_missing(workdir: Path) -> 
     assert status.untracked == ["year=2025/stray.parquet"]
     assert status.modified == [OTHER_PATH]
     assert status.missing == ["year=2024/month=03/gone.parquet"]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_stage_all_reconciles_additions_updates_removals_and_vanished_adds(workdir: Path) -> None:
+    # tracked state: HIVE_PATH unchanged, OTHER_PATH modified on disk, and one tracked file removed from disk
+    gone_path: str = "year=2024/month=03/gone.parquet"
+    write_workspace_manifest(
+        workdir,
+        5,
+        {
+            HIVE_PATH: [conftest.sha256_hex(CONTENT), len(CONTENT)],
+            OTHER_PATH: [conftest.sha256_hex(b"prior bytes"), len(b"prior bytes")],
+            gone_path: [conftest.sha256_hex(b"deleted bytes"), len(b"deleted bytes")],
+        },
+    )
+
+    # stage an untracked file first, then delete it before running stage_all, plus create a fresh untracked file
+    vanished_add_path: Path = workdir / "year=2024/month=04/ephemeral.parquet"
+    vanished_add_path.parent.mkdir(parents=True)
+    vanished_add_path.write_bytes(b"ephemeral")
+    workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(workdir)
+    workspace.add([vanished_add_path])
+    vanished_add_path.unlink()
+
+    added_path: str = "year=2025/month=01/fresh.parquet"
+    (workdir / added_path).parent.mkdir(parents=True)
+    (workdir / added_path).write_bytes(b"fresh")
+
+    manifest: types.TransactionManifest = workspace.stage_all()
+
+    assert [f.path for f in manifest.added] == [added_path]
+    assert [f.path for f in manifest.updated] == [OTHER_PATH]
+    assert [f.path for f in manifest.removed] == [gone_path]
+    status: bearpond_client.WorkspaceStatus = workspace.status()
+    assert status.untracked == []
+    assert status.modified == []
+    assert status.missing == []
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_stage_all_scoped_to_subtree_including_deleted_directory(workdir: Path) -> None:
+    # two subtrees: year=2024 (whose month=03 directory vanished completely) and year=2025 (left untouched by scope)
+    gone_path: str = "year=2024/month=03/gone.parquet"
+    untouched_gone_path: str = "year=2025/month=01/also_gone.parquet"
+    write_workspace_manifest(
+        workdir,
+        6,
+        {
+            HIVE_PATH: [conftest.sha256_hex(CONTENT), len(CONTENT)],
+            OTHER_PATH: [conftest.sha256_hex(OTHER_CONTENT), len(OTHER_CONTENT)],
+            gone_path: [conftest.sha256_hex(b"gone"), 4],
+            untouched_gone_path: [conftest.sha256_hex(b"also_gone"), 9],
+        },
+    )
+    (workdir / "year=2025/month=02").mkdir(parents=True)
+    (workdir / "year=2025/month=02/untracked.parquet").write_bytes(b"untracked")
+
+    workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(workdir)
+    manifest: types.TransactionManifest = workspace.stage_all([Path("year=2024/month=03")])
+
+    assert manifest.added == []
+    assert manifest.updated == []
+    assert [f.path for f in manifest.removed] == [gone_path]
+    status: bearpond_client.WorkspaceStatus = workspace.status()
+    assert status.untracked == ["year=2025/month=02/untracked.parquet"]
+    assert status.missing == [untouched_gone_path]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_cmd_add_requires_paths_without_all_and_supports_all_and_if_staged_commit(
+    workdir: Path, live_server: str, repo: repository.Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conftest.write_workspace_config(workdir, live_server)
+
+    with pytest.raises(server_client.BearpondError, match="no paths given"):
+        cli.cmd_add(argparse.Namespace(stage_all=False, paths=[]))
+
+    # --if-staged with nothing staged exits cleanly without creating a commit
+    cli.cmd_commit(argparse.Namespace(token=None, message="noop", if_staged=True))
+    noop_out: str = capsys.readouterr().out
+    assert "Nothing staged to commit" in noop_out
+    assert conftest.current_manifest(repo) is None
+
+    # add -A stages the workspace, commit lands seq 1, then deleting one file + add -A + commit --if-staged lands seq 2
+    cli.cmd_add(argparse.Namespace(stage_all=True, paths=[]))
+    cli.cmd_commit(argparse.Namespace(token=None, message="initial", if_staged=True))
+    (workdir / HIVE_PATH).unlink()
+    cli.cmd_add(argparse.Namespace(stage_all=True, paths=[]))
+    cli.cmd_commit(argparse.Namespace(token=None, message="after compaction", if_staged=True))
+    capsys.readouterr()
+
+    # another add -A + commit --if-staged when nothing changed is a clean no-op
+    cli.cmd_add(argparse.Namespace(stage_all=True, paths=[]))
+    cli.cmd_commit(argparse.Namespace(token=None, message="second noop", if_staged=True))
+    second_noop_out: str = capsys.readouterr().out
+    assert "Nothing to stage" in second_noop_out
+    assert "Nothing staged to commit" in second_noop_out
+
+    manifest: types.Manifest | None = conftest.current_manifest(repo)
+    assert manifest is not None
+    assert manifest.seq == 2
+    assert [f.path for f in manifest.files] == [OTHER_PATH]

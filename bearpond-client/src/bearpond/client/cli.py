@@ -276,14 +276,35 @@ def cmd_clone(args: argparse.Namespace) -> None:
 def cmd_add(args: argparse.Namespace) -> None:
     # staging is purely local — no server contact until commit
     client: bearpond_client.BearpondClient = bearpond_client.BearpondClient.discover(Path.cwd())
-    # only what changed is staged and listed: a file the same as the workspace has it is left as it is
-    staged: list[types.FileMetadata] = client.add(args.paths)
-    for entry in staged:
-        print(f"  staged: {entry.path}")
-    if staged:
-        print(f"Staged {len(staged)} file(s)")
+    stage_all_flag: bool = bool(getattr(args, "stage_all", False))
+    paths: list[Path] = list(getattr(args, "paths", []))
+    if stage_all_flag:
+        manifest: types.TransactionManifest = client.stage_all(paths if paths else None)
+        for added_file in manifest.added:
+            print(f"  staged add:    {added_file.path}")
+        for removed_file in manifest.removed:
+            print(f"  staged remove: {removed_file.path}")
+        for updated_file in manifest.updated:
+            print(f"  staged update: {updated_file.path}")
+        if manifest.added or manifest.removed or manifest.updated:
+            print(
+                f"Staged: +{len(manifest.added)} -{len(manifest.removed)} ~{len(manifest.updated)} file(s)"
+            )
+        else:
+            print("Nothing to stage: the files are as the workspace has them")
+    elif paths:
+        # only what changed is staged and listed: a file the same as the workspace has it is left as it is
+        staged: list[types.FileMetadata] = client.add(paths)
+        for entry in staged:
+            print(f"  staged: {entry.path}")
+        if staged:
+            print(f"Staged {len(staged)} file(s)")
+        else:
+            print("Nothing to stage: the files are as the workspace has them")
     else:
-        print("Nothing to stage: the files are as the workspace has them")
+        raise server_client.BearpondError(
+            "no paths given — pass files or directories, or `bearpond add -A` to stage the whole workspace"
+        )
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -321,12 +342,16 @@ def cmd_status(args: argparse.Namespace) -> None:
 def cmd_commit(args: argparse.Namespace) -> None:
     # the one short-lived server interaction: begin, upload everything staged, commit — all in one go
     client: bearpond_client.BearpondClient = bearpond_client.BearpondClient.discover(Path.cwd())
-    with client.connect(token=resolve_token(args.token, client.get_server_url())) as server:
-        result: types.CommitResponse = client.commit(server, message=args.message)
-    print(
-        f"Committed: manifest-{result.seq:08d}, "
-        f"+{result.files_added_count} -{result.files_removed_count} ~{result.files_updated_count} file(s)"
-    )
+    if_staged: bool = bool(getattr(args, "if_staged", False))
+    if if_staged and not client.has_staged_changes():
+        print("Nothing staged to commit")
+    else:
+        with client.connect(token=resolve_token(args.token, client.get_server_url())) as server:
+            result: types.CommitResponse = client.commit(server, message=args.message)
+        print(
+            f"Committed: manifest-{result.seq:08d}, "
+            f"+{result.files_added_count} -{result.files_removed_count} ~{result.files_updated_count} file(s)"
+        )
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -460,7 +485,16 @@ def main() -> None:
     add_parser: argparse.ArgumentParser = subparsers.add_parser(
         "add", help="Stage files (or directories of files) for the next commit — purely local"
     )
-    add_parser.add_argument("paths", type=Path, nargs="+", help="Files or directories to stage")
+    add_parser.add_argument(
+        "-A",
+        "--all",
+        action="store_true",
+        dest="stage_all",
+        help="Stage additions, updates, and removals across the workspace (or within the given paths)",
+    )
+    add_parser.add_argument(
+        "paths", type=Path, nargs="*", help="Files or directories to stage (optional when -A / --all is passed)"
+    )
     add_parser.set_defaults(func=cmd_add)
 
     rm_parser: argparse.ArgumentParser = subparsers.add_parser(
@@ -479,6 +513,11 @@ def main() -> None:
     )
     commit_parser.add_argument("--token", default=None, help=TOKEN_HELP)
     commit_parser.add_argument("-m", "--message", default=None, help="Commit message recorded on the commit record")
+    commit_parser.add_argument(
+        "--if-staged",
+        action="store_true",
+        help="Exit 0 without contacting the server when nothing is staged",
+    )
     commit_parser.set_defaults(func=cmd_commit)
 
     pull_parser: argparse.ArgumentParser = subparsers.add_parser(

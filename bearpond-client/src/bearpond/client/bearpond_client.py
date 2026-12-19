@@ -380,6 +380,148 @@ class BearpondClient:
     # --- staging ------------------------------------------------------------------------------------------------------
     
     # ------------------------------------------------------------------------------------------------------------------
+    def has_staged_changes(self) -> bool:
+        self._require_no_pending_pull()
+        staged_manifest: types.TransactionManifest = self._staged_manifest()
+        result: bool = bool(staged_manifest.added or staged_manifest.removed or staged_manifest.updated)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def stage_all(self, targets: list[Path] | None = None) -> types.TransactionManifest:
+        # reconciles the staging area with what is on disk across the whole workspace (or under targets): untracked
+        # files become additions, modified tracked files become updates, and missing tracked files become removals
+        self._require_no_pending_pull()
+        resolved_workdir: Path = self.workdir.resolve()
+        tracked_dict: dict[str, FileState] = self._tracked_files()
+        staged_manifest: types.TransactionManifest = self._staged_manifest()
+
+        staged_added_dict: dict[str, types.FileMetadata] = {}
+        for added_file in staged_manifest.added:
+            staged_added_dict[added_file.path] = added_file
+        staged_removed_dict: dict[str, types.FileMetadata] = {}
+        for removed_file in staged_manifest.removed:
+            staged_removed_dict[removed_file.path] = removed_file
+        staged_updated_dict: dict[str, types.UpdatedFileMetadata] = {}
+        for updated_file in staged_manifest.updated:
+            staged_updated_dict[updated_file.path] = updated_file
+
+        # resolve the scope prefixes and collect the visible files on disk within that scope
+        known_rel_paths: set[str] = (
+            set(tracked_dict) | set(staged_added_dict) | set(staged_removed_dict) | set(staged_updated_dict)
+        )
+        prefixes: list[str] | None = self._resolve_stage_prefixes(resolved_workdir, targets, known_rel_paths)
+        disk_files: dict[str, Path] = self._collect_visible_disk_files(resolved_workdir, targets, prefixes)
+
+        # stage additions and updates for every visible file currently on disk in the scope
+        for rel_path, disk_path in sorted(disk_files.items()):
+            hashed: server_client.HashAndSize = server_client.hash_and_size(disk_path)
+            if rel_path in tracked_dict:
+                tracked_file_state: FileState = tracked_dict[rel_path]
+                if tracked_file_state.sha256 == hashed.sha256:
+                    staged_removed_dict.pop(rel_path, None)
+                    staged_updated_dict.pop(rel_path, None)
+                else:
+                    staged_added_dict.pop(rel_path, None)
+                    staged_removed_dict.pop(rel_path, None)
+                    staged_updated_dict[rel_path] = types.UpdatedFileMetadata(
+                        path=rel_path,
+                        old_sha256=tracked_file_state.sha256,
+                        old_size=tracked_file_state.size,
+                        new_sha256=hashed.sha256,
+                        new_size=hashed.size,
+                    )
+            else:
+                staged_removed_dict.pop(rel_path, None)
+                staged_updated_dict.pop(rel_path, None)
+                staged_added_dict[rel_path] = types.FileMetadata(
+                    path=rel_path, sha256=hashed.sha256, size=hashed.size
+                )
+
+        # stage removals for tracked files in the scope that are missing from disk
+        for rel_path, tracked_file_state in sorted(tracked_dict.items()):
+            if self._matches_stage_prefixes(rel_path, prefixes) and rel_path not in disk_files:
+                staged_added_dict.pop(rel_path, None)
+                staged_updated_dict.pop(rel_path, None)
+                staged_removed_dict[rel_path] = types.FileMetadata(
+                    path=rel_path, sha256=tracked_file_state.sha256, size=tracked_file_state.size
+                )
+
+        # unstage previously-added untracked files in the scope that disappeared from disk before commit
+        for rel_path in list(staged_added_dict):
+            if self._matches_stage_prefixes(rel_path, prefixes) and rel_path not in disk_files:
+                del staged_added_dict[rel_path]
+
+        result: types.TransactionManifest = types.TransactionManifest(
+            added=list(staged_added_dict.values()),
+            removed=list(staged_removed_dict.values()),
+            updated=list(staged_updated_dict.values()),
+        )
+        self._save_staged(result)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _resolve_stage_prefixes(
+        self, resolved_workdir: Path, targets: list[Path] | None, known_rel_paths: set[str]
+    ) -> list[str] | None:
+        # None means the entire workspace; otherwise a list of workspace-relative path prefixes
+        prefixes: list[str] | None = None
+        if targets:
+            collected_prefixes: list[str] = []
+            includes_root: bool = False
+            for target_path in targets:
+                resolved_target: Path = target_path.resolve()
+                if resolved_target.is_relative_to(resolved_workdir):
+                    rel_target: Path = resolved_target.relative_to(resolved_workdir)
+                    if rel_target == Path("."):
+                        includes_root = True
+                    elif any(part.startswith(".") for part in rel_target.parts):
+                        raise server_client.BearpondError(f"cannot stage hidden path: {resolved_target}")
+                    else:
+                        prefix: str = rel_target.as_posix()
+                        has_known_match: bool = any(
+                            known_path == prefix or known_path.startswith(f"{prefix}/")
+                            for known_path in known_rel_paths
+                        )
+                        if resolved_target.exists() or has_known_match:
+                            collected_prefixes.append(prefix)
+                        else:
+                            raise server_client.BearpondError(f"no such file or directory: {resolved_target}")
+                else:
+                    raise server_client.BearpondError(f"path is outside the working directory: {resolved_target}")
+            if not includes_root:
+                prefixes = collected_prefixes
+        return prefixes
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _collect_visible_disk_files(
+        self, resolved_workdir: Path, targets: list[Path] | None, prefixes: list[str] | None
+    ) -> dict[str, Path]:
+        disk_files: dict[str, Path] = {}
+        if prefixes is None:
+            if resolved_workdir.exists():
+                for visible_path in sorted(_iter_visible_files(resolved_workdir)):
+                    rel_path: str = visible_path.relative_to(resolved_workdir).as_posix()
+                    disk_files[rel_path] = visible_path
+        elif targets:
+            for target_path in targets:
+                resolved_target: Path = target_path.resolve()
+                if resolved_target.is_dir():
+                    for visible_path in sorted(_iter_visible_files(resolved_target)):
+                        rel_path = visible_path.relative_to(resolved_workdir).as_posix()
+                        disk_files[rel_path] = visible_path
+                elif resolved_target.is_file():
+                    rel_path = resolved_target.relative_to(resolved_workdir).as_posix()
+                    disk_files[rel_path] = resolved_target
+        return disk_files
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _matches_stage_prefixes(self, rel_path: str, prefixes: list[str] | None) -> bool:
+        result: bool = True
+        if prefixes is not None:
+            result = any(rel_path == prefix or rel_path.startswith(f"{prefix}/") for prefix in prefixes)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
     def add(self, targets: list[Path]) -> list[types.FileMetadata]:
         # stages each target for the next commit: directories expand to the files beneath them, and a
         # file's lake path is its location relative to the workspace root. Re-adding a path updates its entry. Returns
