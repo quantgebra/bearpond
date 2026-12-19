@@ -1,8 +1,8 @@
 import sqlalchemy
-from barnowl.auth.core import base
 from barnowl.rbac import role_record
 from sqlalchemy import orm
 
+from .. import base
 from . import grant
 from . import grant_rule
 

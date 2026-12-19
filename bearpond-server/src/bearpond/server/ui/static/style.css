@@ -431,7 +431,7 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
 
 .table-form {
     display: grid;
-    grid-template-columns: repeat(3, minmax(160px, 1fr)) auto;
+    grid-template-columns: repeat(3, minmax(150px, 1fr)) auto auto;
     gap: 12px;
     align-items: end;
     padding: 14px 16px;
@@ -439,7 +439,8 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
     background: var(--raised);
 }
 .table-card .table-form { margin: 0; }
-.table-form:not(.with-owner) { grid-template-columns: repeat(2, minmax(160px, 1fr)) auto; }
+.table-form .check { padding-bottom: 9px; white-space: nowrap; }
+.table-form:not(.with-owner) { grid-template-columns: repeat(2, minmax(150px, 1fr)) auto auto; }
 
 .code-block {
     margin: 0;

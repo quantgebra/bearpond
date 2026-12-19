@@ -1,12 +1,22 @@
+import base64
+import hashlib
 import re
+import secrets
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from joserfc import jwt
+from joserfc.jwk import KeySet, RSAKey
 from sqlalchemy import orm
+from barnowl.auth.apikey import api_key_authentication
+from barnowl.auth.core import user_record
 from barnowl.auth.local import local_authentication
 from barnowl.auth.oidc import oidc_provider_record
+from barnowl.auth.oidc import oidc_providers
 
 import conftest
 from bearpond.server import config
@@ -382,3 +392,214 @@ def test_12_an_admin_form_without_the_secret_of_the_page_is_refused(admin: httpx
 
     assert forged.status_code == 403
     assert "sneaky" not in admin.get("/admin/groups").text
+
+
+# ======================================================================================================================
+class InMemoryOidcIdp:
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+    ISSUER: str = "https://idp.example"
+    CLIENT_ID: str = "bearpond-oidc"
+    CLIENT_SECRET: str = "oidc-client-secret"
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def __init__(self) -> None:
+        self.key: RSAKey = RSAKey.generate_key(2048, parameters={"kid": "idp-key", "use": "sig"})
+        self.transport: httpx.MockTransport = httpx.MockTransport(self._answer)
+        self._issued_by_code: dict[str, dict[str, str]] = {}
+        self._claims_by_code: dict[str, dict[str, object]] = {}
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def approve(self, authorization_url: str, claims: dict[str, object]) -> str:
+        query: dict[str, list[str]] = parse_qs(urlparse(authorization_url).query)
+        code: str = secrets.token_urlsafe(16)
+        self._issued_by_code[code] = {
+            "nonce": query["nonce"][0],
+            "challenge": query["code_challenge"][0],
+            "redirect_uri": query["redirect_uri"][0],
+        }
+        self._claims_by_code[code] = claims
+        return f"{query['redirect_uri'][0]}?code={code}&state={query['state'][0]}"
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        path: str = request.url.path
+        response: httpx.Response
+        if path == "/.well-known/openid-configuration":
+            response = httpx.Response(
+                200,
+                json={
+                    "issuer": InMemoryOidcIdp.ISSUER,
+                    "authorization_endpoint": f"{InMemoryOidcIdp.ISSUER}/authorize",
+                    "token_endpoint": f"{InMemoryOidcIdp.ISSUER}/token",
+                    "jwks_uri": f"{InMemoryOidcIdp.ISSUER}/jwks",
+                    "end_session_endpoint": f"{InMemoryOidcIdp.ISSUER}/logout",
+                    "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+                },
+            )
+        elif path == "/jwks":
+            response = httpx.Response(200, json=KeySet([self.key]).as_dict(private=False))
+        elif path == "/token":
+            response = self._answer_token(request)
+        else:
+            response = httpx.Response(404)
+        return response
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _answer_token(self, request: httpx.Request) -> httpx.Response:
+        form: dict[str, list[str]] = parse_qs(request.content.decode("utf-8"))
+        code: str = form.get("code", [""])[0]
+        issued: dict[str, str] | None = self._issued_by_code.pop(code, None)
+        expected_basic: str = base64.b64encode(
+            f"{InMemoryOidcIdp.CLIENT_ID}:{InMemoryOidcIdp.CLIENT_SECRET}".encode("utf-8")
+        ).decode("ascii")
+        verifier: str = form.get("code_verifier", [""])[0]
+        digest: bytes = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge: str = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        response: httpx.Response
+        if issued is None:
+            response = httpx.Response(400, json={"error": "invalid_grant"})
+        elif request.headers.get("authorization") != f"Basic {expected_basic}":
+            response = httpx.Response(401, json={"error": "invalid_client"})
+        elif challenge != issued["challenge"] or form["redirect_uri"][0] != issued["redirect_uri"]:
+            response = httpx.Response(400, json={"error": "invalid_grant"})
+        else:
+            now_seconds: int = int(time.time())
+            claims: dict[str, object] = {
+                "iss": InMemoryOidcIdp.ISSUER,
+                "aud": InMemoryOidcIdp.CLIENT_ID,
+                "exp": now_seconds + 300,
+                "iat": now_seconds,
+                "nonce": issued["nonce"],
+                **self._claims_by_code[code],
+            }
+            id_token: str = jwt.encode({"alg": "RS256", "kid": "idp-key"}, claims, self.key)
+            response = httpx.Response(200, json={"id_token": id_token})
+        return response
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_roles(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    idp: InMemoryOidcIdp = InMemoryOidcIdp()
+    server_module.get_server().auth.providers = oidc_providers.OidcProviders(idp.transport)
+    alice_claims: dict[str, object] = {
+        "sub": "alice-sub-1",
+        "preferred_username": "alice",
+        "name": "Alice Quant",
+        "email": "alice@example.com",
+        "groups": ["idp-writers"],
+    }
+
+    added_provider: httpx.Response = post_form(
+        admin,
+        "/admin/access/providers/new",
+        "/admin/access/providers",
+        {
+            "provider_name": "idp",
+            "label": "Company SSO",
+            "issuer": InMemoryOidcIdp.ISSUER,
+            "client_id": InMemoryOidcIdp.CLIENT_ID,
+            "secret": InMemoryOidcIdp.CLIENT_SECRET,
+            "scopes_text": "openid profile email",
+            "groups_claim": "groups",
+            "username_claim": "preferred_username",
+            "name_claim": "name",
+            "email_claim": "email",
+            "logout": "standard",
+        },
+    )
+    assert added_provider.status_code == 303
+    mapped_group: httpx.Response = post_form(
+        admin,
+        "/admin/groups",
+        "/admin/groups/map",
+        {"provider_name": "idp", "provider_group_name": "idp-writers", "group_name": "writers"},
+    )
+    assert mapped_group.status_code == 303
+    assert 'href="/auth/oidc/idp/inspect"' in admin.get("/admin/access").text
+
+    # dry-run claim inspection verifies claims and mapped roles without creating alice or replacing admin's session
+    inspect_start: httpx.Response = admin.get("/auth/oidc/idp/inspect")
+    assert inspect_start.status_code == 303
+    inspect_callback_url: str = idp.approve(inspect_start.headers["location"], alice_claims)
+    inspect_query: str = urlparse(inspect_callback_url).query
+    inspected_page: httpx.Response = admin.get(f"/auth/oidc/idp/callback?{inspect_query}")
+    me_after_inspect: dict[str, object] = admin.get("/auth/me").json()
+
+    failed_start: httpx.Response = admin.get("/auth/oidc/idp/inspect")
+    failed_state: str = parse_qs(urlparse(failed_start.headers["location"]).query)["state"][0]
+    failed_page: httpx.Response = admin.get(
+        f"/auth/oidc/idp/callback?error=access_denied&error_description=Cancelled&state={failed_state}"
+    )
+
+    with server_module.get_server().auth.open_services() as services:
+        alice_before_login: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
+            services.session, InMemoryOidcIdp.ISSUER, "alice"
+        )
+
+    assert inspected_page.status_code == 200
+    assert "OIDC claim inspection: Company SSO" in inspected_page.text
+    assert "alice-sub-1" in inspected_page.text
+    assert "idp-writers" in inspected_page.text
+    assert "writers" in inspected_page.text
+    assert me_after_inspect["username"] == "admin"
+    assert alice_before_login is None
+    assert failed_page.status_code == 400
+    assert "Provider returned error &#34;access_denied&#34; (Cancelled)." in failed_page.text
+
+    # once alice logs in for real, her personal api keys inherit mapped provider roles (and read-only caps writes)
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as alice_browser:
+        login_start: httpx.Response = alice_browser.get("/auth/oidc/idp/login")
+        assert login_start.status_code == 303
+        login_callback_url: str = idp.approve(login_start.headers["location"], alice_claims)
+        login_query: str = urlparse(login_callback_url).query
+        login_finish: httpx.Response = alice_browser.get(f"/auth/oidc/idp/callback?{login_query}")
+        assert login_finish.status_code == 303
+
+    users_html: str = admin.get("/admin/users").text
+    assert "Alice Quant" in users_html
+    assert 'title="mapped from provider groups">writers</span>' in users_html
+
+    with server_module.get_server().auth.open_services() as services:
+        alice_user: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
+            services.session, InMemoryOidcIdp.ISSUER, "alice"
+        )
+        assert alice_user is not None
+        full_key: api_key_authentication.NewApiKey = services.api_keys.create(
+            services.session,
+            alice_user,
+            alice_user,
+            api_key_authentication.ApiKeyRequest(key_name="alice-full", expires_in_days=None),
+        )
+        read_only_key: api_key_authentication.NewApiKey = services.api_keys.create(
+            services.session,
+            alice_user,
+            alice_user,
+            api_key_authentication.ApiKeyRequest(
+                key_name="alice-readonly", expires_in_days=None, is_read_only=True
+            ),
+        )
+
+    begin_body: dict[str, object] = {
+        "added": [conftest.file_meta("year=2024/month=03/oidc.parquet", CONTENT).model_dump()],
+        "removed": [],
+    }
+    with httpx.Client(base_url=enforced_url, headers={"Authorization": f"Bearer {full_key.token}"}) as full_api:
+        full_read: httpx.Response = full_api.get("/repos/alpha/commits")
+        full_write: httpx.Response = full_api.post("/repos/alpha/transactions", json=begin_body)
+    with httpx.Client(base_url=enforced_url, headers={"Authorization": f"Bearer {read_only_key.token}"}) as ro_api:
+        ro_read: httpx.Response = ro_api.get("/repos/alpha/commits")
+        ro_write: httpx.Response = ro_api.post("/repos/alpha/transactions", json=begin_body)
+
+    assert full_read.status_code == 200
+    assert full_write.status_code == 200
+    assert ro_read.status_code == 200
+    assert ro_write.status_code == 403

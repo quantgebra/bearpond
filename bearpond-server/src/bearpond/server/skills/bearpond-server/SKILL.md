@@ -60,11 +60,11 @@ When `auth.mode: enforced` is active:
 - **Permissions & default roles:**
   - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create repositories, manage users/roles/rules/providers).
   - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
-  - Administrators manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers (`/admin/access`), and service accounts + `bp_...` API keys (`/account/keys`).
+  - Administrators manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
 
 ## 4. Connecting MCP Clients (`POST /mcp`)
 
-Every `bearpond-server` exposes a **read-only** MCP Streamable HTTP endpoint at `/mcp` authenticated with `Authorization: Bearer bp_...` (using an API key created at `/account/keys`, or `$BEARPOND_TOKEN`).
+Every `bearpond-server` exposes a **read-only** MCP Streamable HTTP endpoint at `/mcp` authenticated with `Authorization: Bearer bp_...` (using an API key created at `/account/keys` — prefer a read-only key for MCP agents — or `$BEARPOND_TOKEN`).
 
 Example `mcp_config.json` (Streamable HTTP):
 ```json

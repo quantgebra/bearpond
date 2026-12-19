@@ -7,6 +7,7 @@ from barnowl.auth.core import auth_error
 from barnowl.auth.core import auth_service
 from barnowl.auth.core import user_record
 from barnowl.auth.local import local_authentication
+from barnowl.rbac import role_mapping_record
 from barnowl.rbac import role_record
 from barnowl.rbac import user_role_record
 from starlette.status import HTTP_303_SEE_OTHER
@@ -55,6 +56,7 @@ class UserRow(BaseModel):
     is_disabled: bool
     is_self: bool
     group_names: list[str]
+    mapped_group_names: list[str]
     group_options: list[GroupOption]
     last_login_at: str | None
 
@@ -283,6 +285,14 @@ class UsersPage(page_resource.PageResource):
         for user in users:
             is_local: bool = user.issuer == auth_service.AuthService.LOCAL
             role_names: list[str] = role_names_by_user.get(user.user_id, [])
+            mapped_role_names: list[str] = []
+            if user.provider_id is not None and user.provider_group_names:
+                all_mapped_names: list[str] = role_mapping_record.RoleMappingRecord.get_mapped_role_names(
+                    services.session, user.provider_id, user.provider_group_names
+                )
+                for mapped_name in all_mapped_names:
+                    if mapped_name not in role_names:
+                        mapped_role_names.append(mapped_name)
             rows.append(
                 UserRow(
                     user_id=user.user_id,
@@ -296,6 +306,7 @@ class UsersPage(page_resource.PageResource):
                     is_disabled=user.is_disabled,
                     is_self=user.user_id == found.actor.user_id,
                     group_names=role_names,
+                    mapped_group_names=mapped_role_names,
                     group_options=UsersPage.make_group_options(roles, role_names),
                     last_login_at=(
                         user.last_login_datetime.isoformat() if user.last_login_datetime is not None else None

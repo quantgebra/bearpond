@@ -36,7 +36,7 @@
                 <td>
                     <details class="picker">
                         <summary>
-                            {% for group_name in row.group_names %}<span class="chip">{{ group_name }}</span>{% else %}<span class="muted">no group</span>{% endfor %}
+                            {% if row.group_names or row.mapped_group_names %}{% for group_name in row.group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}{% for group_name in row.mapped_group_names %}<span class="chip" title="mapped from provider groups">{{ group_name }}</span>{% endfor %}{% else %}<span class="muted">no group</span>{% endif %}
                             <span class="picker-edit">edit</span>
                         </summary>
                         <form method="post" action="/admin/users/{{ row.user_id }}/groups" class="picker-panel">

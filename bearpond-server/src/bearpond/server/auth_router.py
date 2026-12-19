@@ -4,15 +4,18 @@ from typing import Callable
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from barnowl.auth.core import auth_error
+from barnowl.auth.core import auth_service
 from barnowl.auth.core import login_session_record
 from barnowl.auth.core import user_record
 from barnowl.auth.local import local_authentication
 from barnowl.auth.oidc import oidc_provider
 from barnowl.auth.oidc import oidc_provider_record
+from barnowl.auth.oidc import oidc_provider_settings
 from barnowl.http import oidc_login_flow
+from barnowl.rbac import role_mapping_record
 from sqlalchemy import orm
 from starlette.status import (
     HTTP_204_NO_CONTENT,
@@ -28,6 +31,9 @@ from starlette.status import (
 from . import auth_services
 from . import server as server_module
 from . import token_auth_gate
+from .permissions import actor
+from .ui import page_renderer
+from .ui import page_resource
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -169,6 +175,29 @@ class LogoutResponse(BaseModel):
 
 
 # ======================================================================================================================
+class OidcInspectModel(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    is_ok: bool
+    provider_name: str
+    provider_label: str
+    issuer: str = ""
+    subject: str = ""
+    username: str = ""
+    display_name: str = ""
+    email: str | None = None
+    provider_group_names: list[str] = []
+    mapped_role_names: list[str] = []
+    error_detail: str | None = None
+
+
+# ======================================================================================================================
 class AuthRouter:
 
     # ==================================================================================================================
@@ -208,15 +237,16 @@ class AuthRouter:
         self.router.add_api_route("/invite/{token}", self.get_invite, methods=["GET"])
         self.router.add_api_route("/invite/{token}", self.accept_invite, methods=["POST"])
         self.router.add_api_route("/oidc/{provider_name}/login", self.begin_oidc_login, methods=["GET"])
+        self.router.add_api_route("/oidc/{provider_name}/inspect", self.begin_oidc_inspect, methods=["GET"])
         self.router.add_api_route("/oidc/{provider_name}/callback", self.finish_oidc_login, methods=["GET"])
 
     # ------------------------------------------------------------------------------------------------------------------
     def get_options(self, request: Request) -> AuthOptions:
         services: auth_services.AuthServices = self._get_services(request)
         provider_options: list[ProviderOption] = []
-        for provider_settings in oidc_provider_record.OidcProviderRecord.get_all_settings(services.session):
+        for stored_option in oidc_provider_record.OidcProviderRecord.get_all_options(services.session):
             option: ProviderOption = ProviderOption(
-                provider_name=provider_settings.provider_name, label=provider_settings.label
+                provider_name=stored_option.provider_name, label=stored_option.label
             )
             provider_options.append(option)
         return AuthOptions(
@@ -252,17 +282,11 @@ class AuthRouter:
                 services.session, token
             )
             if login_session is not None:
-                provider_record: oidc_provider_record.OidcProviderRecord | None = (
-                    oidc_provider_record.OidcProviderRecord.get_by_provider_id(
-                        services.session, login_session.provider_id
-                    )
+                provider: oidc_provider.OidcProvider | None = services.providers.find_provider_by_id(
+                    services.session, login_session.provider_id
                 )
-                if provider_record is not None:
-                    provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
-                        services.session, provider_record.provider_name
-                    )
-                    if provider is not None:
-                        redirect_url = provider.get_logout_url(services.config.base_url)
+                if provider is not None:
+                    redirect_url = provider.get_logout_url(services.config.base_url)
             services.auth.end_login_session(services.session, token)
         self._get_gate().cookie.clear(request, response)
         return LogoutResponse(redirect_url=redirect_url)
@@ -335,21 +359,41 @@ class AuthRouter:
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
-    def finish_oidc_login(self, provider_name: str, request: Request) -> RedirectResponse:
+    def begin_oidc_inspect(self, provider_name: str, request: Request) -> RedirectResponse:
+        services: auth_services.AuthServices = self._get_services(request)
+        self._get_gate().require_page_administrator(request, services)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
+        try:
+            provider_url: str | None = flow.begin_inspect(request, provider_name)
+        except (oidc_provider.OidcLoginError, auth_error.AuthError) as error:
+            logger.error(f"could not start claim inspection through the provider {provider_name}: {error}")
+            raise HTTPException(HTTP_400_BAD_REQUEST, str(error)) from error
+        if provider_url is None:
+            raise HTTPException(HTTP_404_NOT_FOUND, LOGIN_FAILURE_MESSAGES["unknown_provider"])
+        return RedirectResponse(provider_url, status_code=HTTP_303_SEE_OTHER)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def finish_oidc_login(self, provider_name: str, request: Request) -> Response:
         services: auth_services.AuthServices = self._get_services(request)
         flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
-        response: RedirectResponse = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-        outcome: oidc_login_flow.OidcLoginOutcome = flow.finish(request, response, provider_name)
+        redirect: RedirectResponse = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
+        outcome: oidc_login_flow.OidcLoginOutcome = flow.finish(request, redirect, provider_name)
+        result: Response
         if outcome.kind == "logged-in":
-            response.headers["location"] = outcome.next_path or "/"
+            redirect.headers["location"] = outcome.next_path or "/"
+            result = redirect
+        elif outcome.kind == "inspected":
+            result = self._render_oidc_inspected(request, services, provider_name, outcome)
+        elif outcome.kind == "inspect-failed":
+            result = self._render_oidc_inspect_failed(request, services, provider_name, outcome.detail)
         else:
-            failure_code: str = "expired" if outcome.message == _NOT_STARTED_MESSAGE else "failed"
-            if request.query_params.get("error") == "access_denied":
-                failure_code = "cancelled"
-            response = self._refuse_login(
+            failure_code: str = "failed"
+            if outcome.error_code is not None and outcome.error_code in LOGIN_FAILURE_MESSAGES:
+                failure_code = outcome.error_code
+            result = self._refuse_login(
                 HTTP_400_BAD_REQUEST, failure_code, outcome.next_path or "/", None
             )
-        return response
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
     def _get_services(self, request: Request) -> auth_services.AuthServices:
@@ -378,13 +422,109 @@ class AuthRouter:
         return RedirectResponse(location, status_code=HTTP_303_SEE_OTHER)
 
     # ------------------------------------------------------------------------------------------------------------------
+    def _render_oidc_inspected(
+        self,
+        request: Request,
+        services: auth_services.AuthServices,
+        provider_name: str,
+        outcome: oidc_login_flow.OidcLoginOutcome,
+    ) -> Response:
+        assert outcome.identity is not None
+        provider_settings: oidc_provider_settings.OidcProviderSettings | None = outcome.provider_settings
+        resolved_name: str = provider_settings.provider_name if provider_settings is not None else provider_name
+        provider_label: str = provider_settings.label if provider_settings is not None else resolved_name
+        mapped_role_names: list[str] = []
+        provider_record: oidc_provider_record.OidcProviderRecord | None = (
+            oidc_provider_record.OidcProviderRecord.get_by_provider_name(services.session, resolved_name)
+        )
+        if provider_record is not None:
+            mapped_role_names = role_mapping_record.RoleMappingRecord.get_mapped_role_names(
+                services.session, provider_record.provider_id, outcome.identity.provider_group_names
+            )
+        model: OidcInspectModel = OidcInspectModel(
+            is_ok=True,
+            provider_name=resolved_name,
+            provider_label=provider_label,
+            issuer=outcome.identity.issuer,
+            subject=outcome.identity.subject,
+            username=outcome.identity.username,
+            display_name=outcome.identity.display_name,
+            email=outcome.identity.email,
+            provider_group_names=outcome.identity.provider_group_names,
+            mapped_role_names=mapped_role_names,
+        )
+        return self._send_oidc_inspect_response(request, services, model, 200)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _render_oidc_inspect_failed(
+        self,
+        request: Request,
+        services: auth_services.AuthServices,
+        provider_name: str,
+        detail: str | None,
+    ) -> Response:
+        error_detail: str = detail or "OIDC claim inspection failed."
+        if self._wants_json_inspect_response(request):
+            raise HTTPException(HTTP_400_BAD_REQUEST, error_detail)
+        model: OidcInspectModel = OidcInspectModel(
+            is_ok=False,
+            provider_name=provider_name,
+            provider_label=provider_name,
+            error_detail=error_detail,
+        )
+        return self._send_oidc_inspect_response(request, services, model, HTTP_400_BAD_REQUEST)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _send_oidc_inspect_response(
+        self,
+        request: Request,
+        services: auth_services.AuthServices,
+        model: OidcInspectModel,
+        status_code: int,
+    ) -> Response:
+        result: Response
+        if self._wants_json_inspect_response(request):
+            result = JSONResponse(model.model_dump(), status_code=status_code)
+        else:
+            found: token_auth_gate.RequestAuth | None = self._get_gate().recognize_page(request, services)
+            user_menu: page_renderer.UserMenu | None = None
+            if found is not None:
+                user_menu = page_renderer.UserMenu(
+                    display_name=found.actor.display_name,
+                    initials=page_resource.PageResource.compute_initials(found.actor.display_name),
+                    csrf_token=found.session.csrf_token if found.session is not None else "",
+                    is_administrator=found.actor.can(services.config.catalog.admin_name),
+                    is_development=services.config.mode == "none" and found.actor.issuer == auth_service.AuthService.LOCAL,
+                )
+            head: page_renderer.PageHead = page_renderer.PageHead(
+                title=f"Inspect {model.provider_name}",
+                section="admin-access",
+                crumbs=[
+                    page_renderer.Crumb(label="Admin"),
+                    page_renderer.Crumb(label="Access", href="/admin/access"),
+                    page_renderer.Crumb(label=f"Inspect {model.provider_name}"),
+                ],
+                user=user_menu,
+                is_bare=user_menu is None,
+            )
+            renderer: page_renderer.PageRenderer = page_renderer.PageRenderer()
+            result = HTMLResponse(renderer.render("oidc_inspect", head, model), status_code=status_code)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _wants_json_inspect_response(self, request: Request) -> bool:
+        accept_header: str = request.headers.get("accept", "")
+        result: bool = self._login_page_path is None or "application/json" in accept_header
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
     def _make_me_response(
         self, services: auth_services.AuthServices, login_session: login_session_record.LoginSessionRecord
     ) -> MeResponse:
         user: user_record.UserRecord | None = login_session.get_user(services.session)
         if user is None:
             raise HTTPException(HTTP_401_UNAUTHORIZED, "The login that was just made cannot be used.")
-        request_actor = services.make_actor_of_login(services.session, user, login_session)
+        request_actor: actor.Actor = services.make_actor_of_login(services.session, user, login_session)
         return MeResponse(
             user_id=user.user_id,
             username=user.username,

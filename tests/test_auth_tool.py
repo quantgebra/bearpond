@@ -5,9 +5,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy
 from barnowl.auth.core import auth_error
-from barnowl.auth.core import auth_schema
 from barnowl.auth.core import login_session_record
-from barnowl.rbac import rbac_schema
 from barnowl.rbac import role_record
 from barnowl.rbac import user_role_record
 from sqlalchemy import orm
@@ -15,10 +13,10 @@ from sqlalchemy import orm
 from bearpond.server import auth_config
 from bearpond.server import auth_services
 from bearpond.server import auth_settings_record
-from bearpond.server import auth_settings_service
 from bearpond.server import auth_tool
 from bearpond.server import config
 from bearpond.server import server_auth
+from bearpond.server import server_database
 from bearpond.server.permissions import grant
 from bearpond.server.permissions import grant_rule
 from bearpond.server.permissions import grant_rule_record
@@ -30,9 +28,8 @@ STRONG_PASSWORD: str = "correct horse battery staple"
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def auth_engine() -> Iterator[sqlalchemy.Engine]:
-    rbac_schema.get_metadata()
-    engine: sqlalchemy.Engine = auth_schema.make_sqlite_engine()
-    auth_schema.upgrade(engine)
+    engine: sqlalchemy.Engine = server_database.make_engine("sqlite://")
+    server_database.upgrade(engine)
     yield engine
     engine.dispose()
 

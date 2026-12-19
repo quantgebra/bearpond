@@ -62,6 +62,7 @@
                 <td class="actions">
                     <div class="row-buttons">
                         <a class="button small" href="{{ provider.edit_href }}">Edit</a>
+                        <a class="button small" href="{{ provider.inspect_href }}">Inspect claims</a>
                         <form method="post" action="{{ provider.action_path }}/check">
                             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
                             <button class="button small">Try it</button>

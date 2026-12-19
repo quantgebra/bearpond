@@ -1,8 +1,8 @@
 import sqlalchemy
-from barnowl.auth.core import base
 from sqlalchemy import orm
 
 from . import auth_config
+from . import base
 
 
 # ======================================================================================================================

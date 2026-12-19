@@ -42,6 +42,7 @@ class KeyRow(BaseModel):
     expires_at: str | None
     last_used_at: str | None
     is_expired: bool
+    is_read_only: bool
 
 
 # ======================================================================================================================
@@ -71,6 +72,7 @@ class NewKeyBox(BaseModel):
     # ==================================================================================================================
     key_name: str
     token: str
+    is_read_only: bool
 
 
 # ======================================================================================================================
@@ -126,6 +128,7 @@ class ApiKeysPage(page_resource.PageResource):
                     expires_at=key.expires_datetime.isoformat() if key.expires_datetime is not None else None,
                     last_used_at=key.last_used_datetime.isoformat() if key.last_used_datetime is not None else None,
                     is_expired=key.is_expired(now_datetime),
+                    is_read_only=key.is_read_only,
                 )
             )
         return result
@@ -172,6 +175,7 @@ class ApiKeysPage(page_resource.PageResource):
         key_name: str = Form(""),
         expires_in_days_text: str = Form("", alias="expires_in_days"),
         user_id: str = Form(""),
+        is_read_only: bool = Form(False),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
@@ -183,12 +187,16 @@ class ApiKeysPage(page_resource.PageResource):
                 services.session, user_id or found.user.user_id
             )
             key_request: api_key_authentication.ApiKeyRequest = api_key_authentication.ApiKeyRequest(
-                key_name=key_name, expires_in_days=ApiKeysPage.parse_days(expires_in_days_text)
+                key_name=key_name,
+                expires_in_days=ApiKeysPage.parse_days(expires_in_days_text),
+                is_read_only=is_read_only,
             )
             new_key: api_key_authentication.NewApiKey = services.api_keys.create(
                 services.session, found.user, owner, key_request
             )
-            new_key_box: NewKeyBox = NewKeyBox(key_name=new_key.key.key_name, token=new_key.token)
+            new_key_box: NewKeyBox = NewKeyBox(
+                key_name=new_key.key.key_name, token=new_key.token, is_read_only=new_key.key.is_read_only
+            )
             response = self._send_keys(services, found, new_key_box, None, None, None, 200)
         except auth_error.AuthError as error:
             services.session.rollback()

@@ -16,14 +16,14 @@
 {% else %}
 {% if page.new_key %}
 <div class="link-box" role="status">
-    <strong>The key “{{ page.new_key.key_name }}” was made. Copy it now</strong>
+    <strong>The{% if page.new_key.is_read_only %} read-only{% endif %} key “{{ page.new_key.key_name }}” was made. Copy it now</strong>
     <div class="copy-row"><input class="copy-field" value="{{ page.new_key.token }}" readonly data-select-on-focus><button type="button" class="button" data-copy>Copy</button></div>
     <span class="muted">It is not shown again, and the server keeps no copy that could show it.</span>
 </div>
 {% endif %}
 <section class="panel">
     <h2>Using a key</h2>
-    <p class="muted">A key acts as the user it was made for, with the roles that an administrator gave that user. Give it to the command line in <code>BEARPOND_TOKEN</code> or <code>--token</code>, or send it in the <code>Authorization</code> header. Revoke it here at once if it leaks.</p>
+    <p class="muted">A key acts as the user it was made for, with the roles that an administrator gave that user and the mapped roles of the provider groups from their latest login, unless capped to read-only access. Give it to the command line in <code>BEARPOND_TOKEN</code> or <code>--token</code>, or send it in the <code>Authorization</code> header. Revoke it here at once if it leaks.</p>
     <pre class="code-block">export BEARPOND_TOKEN=bp_…
 bearpond clone {{ page.base_url }}/REPO
 
@@ -33,9 +33,9 @@ curl -H "Authorization: Bearer bp_…" {{ page.base_url }}/repos</pre>
 <div class="section-header"><h2>Your keys</h2></div>
 <div class="table-card">
     <table>
-        <thead><tr><th>Name</th><th>Starts with</th><th>Made</th><th>Expires</th><th>Last used</th><th class="actions"></th></tr></thead>
+        <thead><tr><th>Name</th><th>Starts with</th><th>Access</th><th>Made</th><th>Expires</th><th>Last used</th><th class="actions"></th></tr></thead>
         <tbody>
-            {% with rows = page.own_rows, show_owner = false, csrf_token = page.csrf_token, column_count = 6, empty_text = "You have no keys." %}{% include "key_rows.html" %}{% endwith %}
+            {% with rows = page.own_rows, show_owner = false, csrf_token = page.csrf_token, column_count = 7, empty_text = "You have no keys." %}{% include "key_rows.html" %}{% endwith %}
         </tbody>
     </table>
     <form method="post" action="/account/keys" class="table-form{% if page.is_administrator %} with-owner{% endif %}">
@@ -45,6 +45,7 @@ curl -H "Authorization: Bearer bp_…" {{ page.base_url }}/repos</pre>
         {% if page.is_administrator %}
         <label class="field"><span>It acts as</span><select name="user_id">{% for option in page.owner_options %}<option value="{{ option.user_id }}"{% if option.is_selected %} selected{% endif %}>{{ option.label }}</option>{% endfor %}</select></label>
         {% endif %}
+        <label class="check"><input type="checkbox" name="is_read_only">Read-only</label>
         <button class="button primary">Make a key</button>
     </form>
 </div>
@@ -52,9 +53,9 @@ curl -H "Authorization: Bearer bp_…" {{ page.base_url }}/repos</pre>
 <div class="section-header"><h2>Every key</h2></div>
 <div class="table-card">
     <table>
-        <thead><tr><th>Name</th><th>Acts as</th><th>Starts with</th><th>Made</th><th>Expires</th><th>Last used</th><th class="actions"></th></tr></thead>
+        <thead><tr><th>Name</th><th>Acts as</th><th>Starts with</th><th>Access</th><th>Made</th><th>Expires</th><th>Last used</th><th class="actions"></th></tr></thead>
         <tbody>
-            {% with rows = page.all_rows, show_owner = true, csrf_token = page.csrf_token, column_count = 7, empty_text = "There are no keys." %}{% include "key_rows.html" %}{% endwith %}
+            {% with rows = page.all_rows, show_owner = true, csrf_token = page.csrf_token, column_count = 8, empty_text = "There are no keys." %}{% include "key_rows.html" %}{% endwith %}
         </tbody>
     </table>
 </div>

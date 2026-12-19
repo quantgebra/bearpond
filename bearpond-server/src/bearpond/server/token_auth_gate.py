@@ -40,10 +40,17 @@ class TokenAuthGate:
     # ==================================================================================================================
 
     # ------------------------------------------------------------------------------------------------------------------
-    def __init__(self, static_token: str | None, cookie_name: str = "bearpond_session") -> None:
+    def __init__(
+        self,
+        static_token: str | None,
+        cookie_name: str = "bearpond_session",
+        is_secure_cookie: bool | None = None,
+    ) -> None:
         self._static_token: str | None = static_token
         self.cookie_name: str = cookie_name
-        self.cookie: session_cookie.SessionCookie = session_cookie.SessionCookie(cookie_name)
+        self.cookie: session_cookie.SessionCookie = session_cookie.SessionCookie(
+            cookie_name, is_secure=is_secure_cookie
+        )
 
     # ------------------------------------------------------------------------------------------------------------------
     def require_page_login(self, request: Request, services: auth_services.AuthServices) -> RequestAuth:
@@ -107,7 +114,9 @@ class TokenAuthGate:
     def recognize_page(self, request: Request, services: auth_services.AuthServices) -> RequestAuth | None:
         result: RequestAuth | None = self._recognize_special(request, services)
         if result is None:
-            found = self._get_session_gate(services).recognize(request, services.session)
+            found: login_session_gate.RecognizedSession[actor.Actor] | None = self._get_session_gate(
+                services
+            ).recognize(request, services.session)
             if found is not None:
                 result = RequestAuth(actor=found.actor, session=found.login_session, user=found.user)
         return result
@@ -116,7 +125,9 @@ class TokenAuthGate:
     def recognize_api(self, request: Request, services: auth_services.AuthServices) -> RequestAuth | None:
         result: RequestAuth | None = self._recognize_special(request, services)
         if result is None:
-            found = self._get_api_key_gate(services).recognize(request, services.session)
+            found: api_key_gate.RecognizedApiKey[actor.Actor] | None = self._get_api_key_gate(services).recognize(
+                request, services.session
+            )
             if found is not None:
                 result = RequestAuth(actor=found.actor, user=found.user)
         return result
@@ -157,7 +168,7 @@ class TokenAuthGate:
     # ------------------------------------------------------------------------------------------------------------------
     def _get_api_key_gate(self, services: auth_services.AuthServices) -> api_key_gate.ApiKeyGate[actor.Actor]:
         settings: api_key_gate.ApiKeyGateSettings[actor.Actor] = api_key_gate.ApiKeyGateSettings(
-            actor_of=services.make_actor_of_user,
+            actor_of=services.make_actor_of_api_key,
             can_enter=lambda request_actor: self._can_enter(services, request_actor),
         )
         result: api_key_gate.ApiKeyGate[actor.Actor] = api_key_gate.ApiKeyGate(services.api_keys, settings)

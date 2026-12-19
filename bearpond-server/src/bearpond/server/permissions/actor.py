@@ -23,6 +23,7 @@ class Actor:
         role_names: list[str],
         grants: list[grant.Grant],
         catalog: permission_definition_catalog.PermissionDefinitionCatalog,
+        allowed_permissions: set[str] | None = None,
     ) -> None:
         # who is making the request, and what the rules say they may do; made again for every request from the user's
         # roles, so it is never stored
@@ -33,13 +34,15 @@ class Actor:
         self.role_names: list[str] = role_names
         self.grants: list[grant.Grant] = grants
         self.catalog: permission_definition_catalog.PermissionDefinitionCatalog = catalog
+        self.allowed_permissions: set[str] | None = allowed_permissions
 
     # ------------------------------------------------------------------------------------------------------------------
     def can(self, permission_name: str, *subject_ids: str) -> bool:
         # whether the user may do something, for the subject it is about when that matters, given by its id and then
         # the ids of what holds it; the grants for the subject are looked at, and then those for what holds it
         result: bool = False
-        for each_grant in self.grants:
-            if each_grant.does_cover(permission_name, list(subject_ids), self.catalog):
-                result = True
+        if self.allowed_permissions is None or permission_name in self.allowed_permissions:
+            for each_grant in self.grants:
+                if each_grant.does_cover(permission_name, list(subject_ids), self.catalog):
+                    result = True
         return result

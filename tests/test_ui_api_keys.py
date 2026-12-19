@@ -216,3 +216,35 @@ def test_06_without_logins_there_are_no_keys(live_server: str) -> None:
 
     assert page.status_code == 200
     assert "There are no API keys while the server lets everyone in" in page.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_07_a_read_only_key_reads_repositories_but_cannot_write_or_administer(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    made: httpx.Response = post_form(
+        admin, "/account/keys", "/account/keys", {"key_name": "mcp-reader", "is_read_only": "on"}
+    )
+    secret: str = find_shown_secret(made.text)
+    listing_page: httpx.Response = admin.get("/account/keys")
+    begin_body: dict[str, object] = {
+        "added": [conftest.file_meta("year=2024/month=02/new.parquet", CONTENT).model_dump()],
+        "removed": [],
+    }
+
+    with httpx.Client(base_url=enforced_url, headers={"Authorization": f"Bearer {secret}"}, timeout=30.0) as reader:
+        repos_response: httpx.Response = reader.get("/repos")
+        manifest_response: httpx.Response = reader.get("/repos/alpha/manifest")
+        mcp_response: httpx.Response = reader.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        )
+        create_repo_response: httpx.Response = reader.post("/repos", json={"name": "gamma"})
+        begin_txn_response: httpx.Response = reader.post("/repos/alpha/transactions", json=begin_body)
+
+    assert "The read-only key" in made.text
+    assert "read-only" in listing_page.text
+    assert [info["name"] for info in repos_response.json()] == ["alpha", "beta"]
+    assert manifest_response.status_code == 200
+    assert mcp_response.status_code == 200
+    assert create_repo_response.status_code == 403
+    assert begin_txn_response.status_code == 403

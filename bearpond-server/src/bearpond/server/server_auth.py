@@ -10,6 +10,7 @@ from barnowl.auth.local import login_throttle
 from barnowl.auth.oidc import oidc_provider_record
 from barnowl.auth.oidc import oidc_providers
 from barnowl.rbac import role_record
+from barnowl.rbac import role_service
 from barnowl.rbac import user_role_record
 from sqlalchemy import orm
 from sqlalchemy import exc as sqlalchemy_exc
@@ -107,8 +108,11 @@ class ServerAuth:
         self.throttle: login_throttle.LoginThrottle = login_throttle.LoginThrottle()
         self.providers: oidc_providers.OidcProviders = oidc_providers.OidcProviders()
         self.legacy_secrets_dir: Path = settings.secrets_dir or (server_config.db_path.parent / "auth-secrets")
+        is_https_base_url: bool = settings.base_url.startswith("https://")
         self.gate: token_auth_gate.TokenAuthGate = token_auth_gate.TokenAuthGate(
-            server_config.static_token, SESSION_COOKIE_NAME
+            server_config.static_token,
+            SESSION_COOKIE_NAME,
+            True if is_https_base_url else None,
         )
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -131,6 +135,7 @@ class ServerAuth:
             services: auth_services.AuthServices = self.bind(session)
             services.settings.load_stored_settings(session)
             self._import_legacy_secrets(session)
+            role_service.RoleService.start_up(session)
 
             role_names: list[str] = [self.current_config.config.administrators_role_name]
             for rule in self.current_config.config.rules:

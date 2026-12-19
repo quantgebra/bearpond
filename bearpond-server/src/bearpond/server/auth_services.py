@@ -1,4 +1,5 @@
 from barnowl.auth.apikey import api_key_authentication
+from barnowl.auth.apikey import api_key_record
 from barnowl.auth.core import auth_service
 from barnowl.auth.core import login_session_record
 from barnowl.auth.core import user_record
@@ -67,6 +68,20 @@ class AuthServices:
         return result
 
     # ------------------------------------------------------------------------------------------------------------------
+    def make_actor_of_api_key(
+        self,
+        session: orm.Session,
+        user: user_record.UserRecord,
+        key: api_key_record.ApiKeyRecord,
+    ) -> actor.Actor:
+        role_names: list[str] = role_service.RoleService.get_role_names_of_user(session, user)
+        allowed_permissions: set[str] | None = None
+        if key.is_read_only:
+            allowed_permissions = self._make_read_only_permission_names()
+        result: actor.Actor = self._make_actor_with_role_names(user, role_names, allowed_permissions)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
     def make_actor_of_login(
         self,
         session: orm.Session,
@@ -100,7 +115,10 @@ class AuthServices:
 
     # ------------------------------------------------------------------------------------------------------------------
     def _make_actor_with_role_names(
-        self, user: user_record.UserRecord, role_names: list[str]
+        self,
+        user: user_record.UserRecord,
+        role_names: list[str],
+        allowed_permissions: set[str] | None = None,
     ) -> actor.Actor:
         grants: list[grant.Grant] = grant_rule.GrantRule.get_grants_for(self.config.rules, role_names)
         result: actor.Actor = actor.Actor(
@@ -111,7 +129,16 @@ class AuthServices:
             role_names=role_names,
             grants=grants,
             catalog=self.config.catalog,
+            allowed_permissions=allowed_permissions,
         )
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _make_read_only_permission_names(self) -> set[str]:
+        # a read-only key keeps baseline visibility and repository read permissions while excluding write and admin
+        result: set[str] = {"read"}
+        if self.config.catalog.baseline_name is not None:
+            result.add(self.config.catalog.baseline_name)
         return result
 
     # ------------------------------------------------------------------------------------------------------------------

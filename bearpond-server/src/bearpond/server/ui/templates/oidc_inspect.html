@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>OIDC claim inspection: {{ page.provider_label }}</h1>
+        <p class="page-meta">Dry-run verification through <code>{{ page.provider_name }}</code> — no user account or login session was created or changed</p>
+    </div>
+    <a class="button" href="/admin/access">Back to Access</a>
+</div>
+{% if not page.is_ok %}
+<p class="alert alert-error" role="alert">{{ page.error_detail }}</p>
+{% else %}
+<p class="alert alert-notice" role="status">Verified ID token claims for <code>{{ page.username }}</code> without replacing your current session.</p>
+<section class="panel narrow-panel">
+    <h2>Extracted identity</h2>
+    <dl class="facts">
+        <dt>Provider</dt>
+        <dd><code>{{ page.provider_name }}</code> ({{ page.provider_label }})</dd>
+        <dt>Issuer</dt>
+        <dd><code>{{ page.issuer }}</code></dd>
+        <dt>Subject</dt>
+        <dd><code>{{ page.subject }}</code></dd>
+        <dt>User name</dt>
+        <dd><code>{{ page.username }}</code></dd>
+        <dt>Full name</dt>
+        <dd>{{ page.display_name }}</dd>
+        <dt>Email</dt>
+        <dd>{% if page.email %}<code>{{ page.email }}</code>{% else %}<span class="muted">none</span>{% endif %}</dd>
+        <dt>Provider groups</dt>
+        <dd>{% if page.provider_group_names %}<div class="chips">{% for group_name in page.provider_group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}</div>{% else %}<span class="muted">none</span>{% endif %}</dd>
+        <dt>Mapped roles</dt>
+        <dd>{% if page.mapped_role_names %}<div class="chips">{% for role_name in page.mapped_role_names %}<span class="chip">{{ role_name }}</span>{% endfor %}</div>{% else %}<span class="muted">no mapped roles yet — add mappings under Admin → Roles</span>{% endif %}</dd>
+    </dl>
+</section>
+{% endif %}
+{% endblock %}

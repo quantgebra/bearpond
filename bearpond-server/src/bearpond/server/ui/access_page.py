@@ -66,6 +66,7 @@ class ProviderRow(BaseModel):
     client_id: str
     is_secret_present: bool
     edit_href: str
+    inspect_href: str
     # where the forms that act on the provider post to
     action_path: str
 
@@ -579,6 +580,7 @@ class AccessPage(page_resource.PageResource):
                 client_id=provider.settings.client_id,
                 is_secret_present=provider.is_secret_present,
                 edit_href=make_provider_path(provider.settings.provider_name),
+                inspect_href=f"/auth/oidc/{quote(provider.settings.provider_name)}/inspect",
                 action_path=make_provider_path(provider.settings.provider_name),
             )
             provider_rows.append(provider_row)
@@ -728,7 +730,6 @@ class AccessPage(page_resource.PageResource):
                 "invalid_request", "Removing this provider would lock everyone out: nobody else could administer."
             )
         services.oidc_settings.remove_provider(services.session, provider_name)
-        role_mapping_record.RoleMappingRecord.delete_by_provider_id(services.session, provider.provider_id)
 
     # ------------------------------------------------------------------------------------------------------------------
     def _require_provider_view(
