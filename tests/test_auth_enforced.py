@@ -4,22 +4,22 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from barnowl.auth.apikey import api_key_authentication
-from barnowl.auth.core import login_session_record
-from barnowl.auth.core import user_record
-from barnowl.auth.local import local_authentication
-from barnowl.rbac import role_record
-from barnowl.rbac import role_service
-from barnowl.rbac import user_role_record
+from barnowl_auth.apikey import api_key_authentication
+from barnowl_auth.core import login_session_record
+from barnowl_auth.core import user_record
+from barnowl_auth.local import local_authentication
+from barnowl_rbac import role_record
+from barnowl_rbac import role_service
+from barnowl_rbac import user_role_record
 
 import conftest
-from bearpond.protocol import types
-from bearpond.server import auth_services
-from bearpond.server import config
-from bearpond.server import server as server_module
-from bearpond.server import server_auth
-from bearpond.server.permissions import grant
-from bearpond.server.permissions import grant_rule
+from bearpond_protocol import types
+from bearpond_server import auth_services
+from bearpond_server import config
+from bearpond_server import server as server_module
+from bearpond_server import server_auth
+from bearpond_server.permissions import grant
+from bearpond_server.permissions import grant_rule
 
 STATIC_TOKEN = "s3cret"
 STRONG_PASSWORD = "correct horse battery staple"

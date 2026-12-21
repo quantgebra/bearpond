@@ -6,22 +6,22 @@ from pathlib import Path
 
 import httpx
 import pytest
-from barnowl.auth.apikey import api_key_authentication
-from barnowl.auth.core import user_record
-from barnowl.auth.local import local_authentication
-from barnowl.rbac import role_record
-from barnowl.rbac import user_role_record
+from barnowl_auth.apikey import api_key_authentication
+from barnowl_auth.core import user_record
+from barnowl_auth.local import local_authentication
+from barnowl_rbac import role_record
+from barnowl_rbac import user_role_record
 from sqlalchemy import orm
 
 import conftest
-from bearpond.client import bearpond_client
-from bearpond.client import cli
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
-from bearpond.server import server_auth
-from bearpond.server.permissions import grant
-from bearpond.server.permissions import grant_rule
+from bearpond_client import bearpond_client
+from bearpond_client import cli
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
+from bearpond_server import server_auth
+from bearpond_server.permissions import grant
+from bearpond_server.permissions import grant_rule
 
 STRONG_PASSWORD: str = "correct horse battery staple"
 PATH_JAN: str = "year=2026/month=01/bars.parquet"

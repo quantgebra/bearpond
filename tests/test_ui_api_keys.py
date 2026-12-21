@@ -5,14 +5,14 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from barnowl.auth.local import local_authentication
+from barnowl_auth.local import local_authentication
 
 import conftest
-from bearpond.client import server_client
-from bearpond.protocol import types
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
+from bearpond_client import server_client
+from bearpond_protocol import types
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
 
 STRONG_PASSWORD: str = "correct horse battery staple"
 HIVE_PATH: str = "year=2024/month=01/part.parquet"

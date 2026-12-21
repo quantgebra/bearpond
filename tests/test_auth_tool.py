@@ -4,22 +4,22 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy
-from barnowl.auth.core import auth_error
-from barnowl.auth.core import login_session_record
-from barnowl.rbac import role_record
-from barnowl.rbac import user_role_record
+from barnowl_auth.core import auth_error
+from barnowl_auth.core import login_session_record
+from barnowl_rbac import role_record
+from barnowl_rbac import user_role_record
 from sqlalchemy import orm
 
-from bearpond.server import auth_config
-from bearpond.server import auth_services
-from bearpond.server import auth_settings_record
-from bearpond.server import auth_tool
-from bearpond.server import config
-from bearpond.server import server_auth
-from bearpond.server import server_database
-from bearpond.server.permissions import grant
-from bearpond.server.permissions import grant_rule
-from bearpond.server.permissions import grant_rule_record
+from bearpond_server import auth_config
+from bearpond_server import auth_services
+from bearpond_server import auth_settings_record
+from bearpond_server import auth_tool
+from bearpond_server import config
+from bearpond_server import server_auth
+from bearpond_server import server_database
+from bearpond_server.permissions import grant
+from bearpond_server.permissions import grant_rule
+from bearpond_server.permissions import grant_rule_record
 
 BASE_URL: str = "http://127.0.0.1:8420"
 STRONG_PASSWORD: str = "correct horse battery staple"
@@ -141,7 +141,7 @@ def test_06_starting_the_system_warns_on_dangling_permissions_and_guards_lockout
         grant_rule.GrantRule(role_name="pilots", grants=[grant.Grant(permission="fly")])
     )
 
-    with caplog.at_level(logging.WARNING, logger="bearpond.server.server_auth"):
+    with caplog.at_level(logging.WARNING, logger="bearpond_server.server_auth"):
         system.start()
 
     assert 'the rule for the role pilots gives fly, which does nothing: There is no permission "fly".' in caplog.text

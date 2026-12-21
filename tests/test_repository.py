@@ -4,13 +4,13 @@ import pytest
 from sqlalchemy import orm
 
 import conftest
-from bearpond.protocol import types
-from bearpond.server import config
-from bearpond.server import commit_record
-from bearpond.server import object_record
-from bearpond.server import repository
-from bearpond.server import server as server_module
-from bearpond.server import transaction
+from bearpond_protocol import types
+from bearpond_server import config
+from bearpond_server import commit_record
+from bearpond_server import object_record
+from bearpond_server import repository
+from bearpond_server import server as server_module
+from bearpond_server import transaction
 
 HIVE_PATH = "year=2024/month=01/part.parquet"
 CONTENT = b"fake parquet bytes"

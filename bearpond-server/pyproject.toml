@@ -30,10 +30,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-namespaces = true
 
 [tool.setuptools.package-data]
-bearpond = [
-    "server/py.typed",
-    "server/migrations/script.py.mako",
+bearpond_server = [
+    "py.typed",
+    "migrations/script.py.mako",
 ]

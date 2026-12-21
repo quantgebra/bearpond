@@ -29,7 +29,7 @@ object_store_root: objects
 bearpond-http serve --config-dir /path/to/config --port 8000
 ```
 
-`--config-dir` can be left out when `BEARPOND_CONFIG_DIR` names the folder, and `--host` is `127.0.0.1` unless you give another. `BEARPOND_DATABASE_URL`, when it is set, takes the place of `database_url` in `server.yaml`, so that a PostgreSQL password can be kept in the environment rather than in a file. The server logs to standard error, with the time on every line. `uvicorn --factory bearpond.http.cli:create_app_from_env` with `BEARPOND_CONFIG_DIR` set also runs it, for development.
+`--config-dir` can be left out when `BEARPOND_CONFIG_DIR` names the folder, and `--host` is `127.0.0.1` unless you give another. `BEARPOND_DATABASE_URL`, when it is set, takes the place of `database_url` in `server.yaml`, so that a PostgreSQL password can be kept in the environment rather than in a file. The server logs to standard error, with the time on every line. `uvicorn --factory bearpond_http.cli:create_app_from_env` with `BEARPOND_CONFIG_DIR` set also runs it, for development.
 
 `GET /health` answers `{"status": "ok"}` when the server and its database are up. It needs no login, so whatever starts the server can wait on it.
 

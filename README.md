@@ -106,10 +106,10 @@ A commit is *content before pointers*: files are streamed directly to the conten
 Layout of this repo:
 
 ```
-bearpond-protocol/src/bearpond/protocol/      # the wire protocol shared by server and client (bearpond-protocol on PyPI)
-bearpond-server/src/bearpond/server/          # HTTP-free domain: repository, transaction, metadata/object stores, migrations, RBAC (bearpond-server)
-bearpond-http/src/bearpond/http/              # FastAPI app factory, HTTP API, /mcp, skills, Jinja2 web pages (bearpond-http)
-bearpond-client/src/bearpond/client/          # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
+bearpond-protocol/src/bearpond_protocol/      # the wire protocol shared by server and client (bearpond-protocol on PyPI)
+bearpond-server/src/bearpond_server/          # HTTP-free domain: repository, transaction, metadata/object stores, migrations, RBAC (bearpond-server)
+bearpond-http/src/bearpond_http/              # FastAPI app factory, HTTP API, /mcp, skills, Jinja2 web pages (bearpond-http)
+bearpond-client/src/bearpond_client/          # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
 tests/                                        # pytest suite (domain, API, client end-to-end) — spans the packages
 ```
 
@@ -120,7 +120,7 @@ pip install -e ../barnowl-py/barnowl-auth -e ../barnowl-py/barnowl-rbac -e ../ba
 python -m pytest        # domain, API over live HTTP, end-to-end client flows
 ```
 
-The web UI is in `bearpond-http/src/bearpond/http/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
+The web UI is in `bearpond-http/src/bearpond_http/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
 
 ## Roadmap
 

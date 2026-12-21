@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.scripts]
-bearpond-http = "bearpond.http.cli:main"
+bearpond-http = "bearpond_http.cli:main"
 
 [project.optional-dependencies]
 postgres = [
@@ -37,13 +37,12 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-namespaces = true
 
 [tool.setuptools.package-data]
-bearpond = [
-    "http/ui/templates/*.html",
-    "http/ui/templates/icons/*.svg",
-    "http/ui/static/*",
-    "http/skills/bearpond-server/SKILL.md",
-    "http/py.typed",
+bearpond_http = [
+    "ui/templates/*.html",
+    "ui/templates/icons/*.svg",
+    "ui/static/*",
+    "skills/bearpond-server/SKILL.md",
+    "py.typed",
 ]

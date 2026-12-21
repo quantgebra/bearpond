@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 
 import conftest
-from bearpond.protocol import types
-from bearpond.client import bearpond_client
-from bearpond.client import server_client
-from bearpond.client import cli
-from bearpond.server import commit_record
-from bearpond.server import repository
+from bearpond_protocol import types
+from bearpond_client import bearpond_client
+from bearpond_client import server_client
+from bearpond_client import cli
+from bearpond_server import commit_record
+from bearpond_server import repository
 
 HIVE_PATH = "year=2024/month=01/part.parquet"
 OTHER_PATH = "year=2024/month=02/other.parquet"

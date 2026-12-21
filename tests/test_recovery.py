@@ -1,7 +1,7 @@
 import conftest
-from bearpond.protocol import types
-from bearpond.server import repository
-from bearpond.server import transaction
+from bearpond_protocol import types
+from bearpond_server import repository
+from bearpond_server import transaction
 
 HIVE_PATH = "year=2024/month=01/part.parquet"
 OTHER_PATH = "year=2024/month=02/other.parquet"

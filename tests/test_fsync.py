@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from bearpond.server import utils
+from bearpond_server import utils
 
 
 # ----------------------------------------------------------------------------------------------------------------------

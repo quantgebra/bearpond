@@ -15,12 +15,12 @@ import uvicorn
 from testcontainers.community import postgres
 from sqlalchemy import orm
 
-from bearpond.http import app as http_app
-from bearpond.protocol import types
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
-from bearpond.server import transaction
+from bearpond_http import app as http_app
+from bearpond_protocol import types
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
+from bearpond_server import transaction
 
 REPO_NAME: str = "testrepo"
 

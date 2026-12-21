@@ -5,15 +5,15 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import orm
-from barnowl.auth.local import local_authentication
-from barnowl.rbac import role_record
-from barnowl.rbac import user_role_record
+from barnowl_auth.local import local_authentication
+from barnowl_rbac import role_record
+from barnowl_rbac import user_role_record
 
 import conftest
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
-from bearpond.server import server_auth
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
+from bearpond_server import server_auth
 
 STRONG_PASSWORD: str = "correct horse battery staple"
 OTHER_PASSWORD: str = "tremendous purple elephant"

@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import orm
-from barnowl.auth.apikey import api_key_authentication
-from barnowl.auth.core import user_record
-from barnowl.rbac import role_record
-from barnowl.rbac import user_role_record
+from barnowl_auth.apikey import api_key_authentication
+from barnowl_auth.core import user_record
+from barnowl_rbac import role_record
+from barnowl_rbac import user_role_record
 
 import conftest
-from bearpond.client import cli
-from bearpond.client import credential_store
-from bearpond.client import server_client
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
+from bearpond_client import cli
+from bearpond_client import credential_store
+from bearpond_client import server_client
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
 
 HIVE_PATH: str = "year=2024/month=01/part.parquet"
 CONTENT: bytes = b"fake parquet bytes"

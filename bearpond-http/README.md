@@ -21,14 +21,14 @@ Or launch with Uvicorn's factory mode when `BEARPOND_CONFIG_DIR` is set in the e
 
 ```bash
 export BEARPOND_CONFIG_DIR=/path/to/config
-uvicorn --factory bearpond.http.cli:create_app_from_env --port 8000
+uvicorn --factory bearpond_http.cli:create_app_from_env --port 8000
 ```
 
-For programmatic embedding in Python, pass an explicit `bearpond.server.Server` instance into `bearpond.http.create_app(server)`:
+For programmatic embedding in Python, pass an explicit `bearpond_server.Server` instance into `bearpond_http.create_app(server)`:
 
 ```python
-from bearpond.http import create_app
-from bearpond.server import Server, config
+from bearpond_http import create_app
+from bearpond_server import Server, config
 
 srv = Server(config.load_server_config(config_dir))
 app = create_app(srv)

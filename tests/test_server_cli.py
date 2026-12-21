@@ -9,9 +9,9 @@ import pytest
 from sqlalchemy import orm
 
 import conftest
-from bearpond.http import cli
-from bearpond.server import config
-from bearpond.server import server as server_module
+from bearpond_http import cli
+from bearpond_server import config
+from bearpond_server import server as server_module
 
 SERVER_YAML: str = """auth:
   mode: enforced
@@ -110,18 +110,18 @@ def test_05_the_person_who_runs_the_server_makes_links_with_the_auth_command(
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_06_bearpond_server_domain_imports_no_http_or_web_packages() -> None:
-    # importing the domain package must never load FastAPI, Starlette, Uvicorn, Jinja2, barnowl.http, or bearpond.http,
-    # and bearpond.server exposes no cli module of its own
+    # importing the domain package must never load FastAPI, Starlette, Uvicorn, Jinja2, barnowl_http, or bearpond_http,
+    # and bearpond_server exposes no cli module of its own
     check_code: str = (
         "import importlib.util, sys\n"
-        "import bearpond.server\n"
-        "import bearpond.server.auth_services\n"
-        "import bearpond.server.auth_tool\n"
-        "import bearpond.server.config\n"
-        "import bearpond.server.repository\n"
-        "import bearpond.server.server_auth\n"
-        "assert importlib.util.find_spec('bearpond.server.cli') is None\n"
-        "forbidden = ('fastapi', 'starlette', 'uvicorn', 'jinja2', 'barnowl.http', 'bearpond.http')\n"
+        "import bearpond_server\n"
+        "import bearpond_server.auth_services\n"
+        "import bearpond_server.auth_tool\n"
+        "import bearpond_server.config\n"
+        "import bearpond_server.repository\n"
+        "import bearpond_server.server_auth\n"
+        "assert importlib.util.find_spec('bearpond_server.cli') is None\n"
+        "forbidden = ('fastapi', 'starlette', 'uvicorn', 'jinja2', 'barnowl_http', 'bearpond_http')\n"
         "loaded = [name for name in sys.modules if any(name == f or name.startswith(f + '.') for f in forbidden)]\n"
         "assert not loaded, f'domain imported web modules: {loaded}'\n"
     )

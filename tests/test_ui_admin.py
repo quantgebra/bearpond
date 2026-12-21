@@ -12,16 +12,16 @@ import pytest
 from joserfc import jwt
 from joserfc.jwk import KeySet, RSAKey
 from sqlalchemy import orm
-from barnowl.auth.apikey import api_key_authentication
-from barnowl.auth.core import user_record
-from barnowl.auth.local import local_authentication
-from barnowl.auth.oidc import oidc_provider_record
-from barnowl.auth.oidc import oidc_providers
+from barnowl_auth.apikey import api_key_authentication
+from barnowl_auth.core import user_record
+from barnowl_auth.local import local_authentication
+from barnowl_auth.oidc import oidc_provider_record
+from barnowl_auth.oidc import oidc_providers
 
 import conftest
-from bearpond.server import config
-from bearpond.server import repository
-from bearpond.server import server as server_module
+from bearpond_server import config
+from bearpond_server import repository
+from bearpond_server import server as server_module
 
 STRONG_PASSWORD: str = "correct horse battery staple"
 HIVE_PATH: str = "year=2024/month=01/part.parquet"

@@ -22,14 +22,13 @@ dev = [
 ]
 
 [project.scripts]
-bearpond = "bearpond.client.cli:main"
+bearpond = "bearpond_client.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-namespaces = true
 
 [tool.setuptools.package-data]
-bearpond = [
-    "client/py.typed",
-    "client/skills/bearpond/SKILL.md",
+bearpond_client = [
+    "py.typed",
+    "skills/bearpond/SKILL.md",
 ]
