@@ -6,12 +6,11 @@ from pydantic import BaseModel
 from sqlalchemy import orm
 
 from bearpond.protocol import types
-from .. import auth_services
+from bearpond.server import auth_services
+from bearpond.server import commit_record
+from bearpond.server import object_record
+from bearpond.server import server_auth
 from .. import token_auth_gate
-from .. import commit_record
-from .. import object_record
-from .. import server as server_module
-from .. import server_auth
 from ..api import dependencies
 from . import page_renderer
 from . import page_resource
@@ -292,7 +291,7 @@ class RepositoriesPage(page_resource.PageResource):
         # last commit of each; the totals are over all of them, not only the ones the search kept
         found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         all_rows: list[RepositoryRow] = []
-        for repo_name in server_module.get_server().list_repositories(session):
+        for repo_name in dependencies.get_server(request).list_repositories(session):
             if found.actor.can(server_auth.PERMISSION_READ, repo_name):
                 row: RepositoryRow = self._make_repository_row(session, repo_name)
                 all_rows.append(row)
@@ -523,7 +522,7 @@ class RepositoriesPage(page_resource.PageResource):
         found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         if not found.actor.can(server_auth.PERMISSION_READ, repo_name):
             raise page_resource.PageRefusedError(403, f"You may not read the repository {repo_name}.")
-        if repo_name not in server_module.get_server().list_repositories(session):
+        if repo_name not in dependencies.get_server(request).list_repositories(session):
             raise page_resource.PageRefusedError(404, f"There is no repository named {repo_name}.")
         return found
 

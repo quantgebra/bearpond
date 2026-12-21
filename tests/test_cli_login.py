@@ -37,9 +37,9 @@ def credentials_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def enforced_url(repo_root: Path) -> Iterator[str]:
+def enforced_server(repo_root: Path) -> Iterator[server_module.Server]:
     # a server that makes people log in, with a repository that has a file in it
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -50,16 +50,24 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
         alpha_repo: repository.Repository = srv.create_repository(session, "alpha")
         session.commit()
         conftest.commit_files(alpha_repo, {HIVE_PATH: CONTENT})
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    try:
+        yield srv
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def api_key(enforced_url: str) -> str:
+def enforced_url(enforced_server: server_module.Server) -> Iterator[str]:
+    with conftest.running_server(enforced_server) as url:
+        yield url
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def api_key(enforced_server: server_module.Server, enforced_url: str) -> str:
     # the key of a service account in the viewers role, as an administrator makes one on the API keys page
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         administrator: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
             services.session, "local", "admin"
         )

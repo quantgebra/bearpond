@@ -6,7 +6,8 @@ from barnowl.auth.core import login_session_record
 from barnowl.auth.local import local_authentication
 from starlette.status import HTTP_303_SEE_OTHER
 
-from .. import auth_services
+from bearpond.server import auth_services
+from .. import token_auth_gate
 
 from ..api import dependencies
 from . import page_renderer
@@ -65,7 +66,8 @@ class InvitePage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         # a password that is typed the same twice and is strong enough uses up the link and logs the person in
-        dependencies.get_auth_gate().check_origin(request, services)
+        gate: token_auth_gate.TokenAuthGate = dependencies.get_auth_gate(request)
+        gate.check_origin(request, services)
         info: local_authentication.InviteInfo = self._require_invite_info(services, token)
         response: Response
         if password == password_again:
@@ -74,7 +76,7 @@ class InvitePage(page_resource.PageResource):
                     services.session, token, password
                 )
                 response = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
-                dependencies.get_auth_gate().cookie.set(request, response, login_session)
+                gate.cookie.set(request, response, login_session)
             except auth_error.AuthError as error:
                 response = self._send_invite(token, info, error.message, 400)
         else:

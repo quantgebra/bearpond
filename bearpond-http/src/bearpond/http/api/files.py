@@ -3,8 +3,8 @@ from fastapi.responses import FileResponse
 from starlette.status import HTTP_404_NOT_FOUND
 
 from bearpond.protocol import types
-from .. import object_record
-from .. import repository
+from bearpond.server import object_record
+from bearpond.server import repository
 from . import dependencies
 
 router: APIRouter = APIRouter(

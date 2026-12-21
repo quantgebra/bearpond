@@ -31,7 +31,7 @@ jobs:
 
       # the packages depend on each other, so install them together
       - name: Install packages
-        run: python -m pip install -e bearpond-protocol -e bearpond-server -e bearpond-client pytest
+        run: python -m pip install -e bearpond-protocol -e bearpond-server -e bearpond-http -e bearpond-client pytest
 
       - name: Run tests
         run: python -m pytest
@@ -49,7 +49,7 @@ jobs:
       # each package carries its own copy of the license files, so a stale copy would ship the wrong text
       - name: Check license file copies
         run: |
-          for package in bearpond-protocol bearpond-server bearpond-client; do
+          for package in bearpond-protocol bearpond-server bearpond-http bearpond-client; do
             cmp LICENSE "$package/LICENSE"
             cmp NOTICE "$package/NOTICE"
           done
@@ -57,7 +57,7 @@ jobs:
       - name: Build distributions
         run: |
           python -m pip install build
-          for package in bearpond-protocol bearpond-server bearpond-client; do
+          for package in bearpond-protocol bearpond-server bearpond-http bearpond-client; do
             python -m build --outdir dist "$package"
           done
 

@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bearpond-http"
+version = "0.1.0"
+description = "bearpond's FastAPI HTTP API, Streamable HTTP MCP server, and Jinja2 web UI"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+readme = "README.md"
+dependencies = [
+    "bearpond-protocol",
+    "bearpond-server",
+    "barnowl-auth",
+    "barnowl-rbac",
+    "barnowl-http",
+    "sqlalchemy>=2.0.45",
+    "fastapi>=0.121",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "uvicorn>=0.29",
+    "pydantic>=2.6",
+]
+
+[project.scripts]
+bearpond-http = "bearpond.http.cli:main"
+
+[project.optional-dependencies]
+postgres = [
+    "bearpond-server[postgres]",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = true
+
+[tool.setuptools.package-data]
+bearpond = [
+    "http/ui/templates/*.html",
+    "http/ui/templates/icons/*.svg",
+    "http/ui/static/*",
+    "http/skills/bearpond-server/SKILL.md",
+    "http/py.typed",
+]

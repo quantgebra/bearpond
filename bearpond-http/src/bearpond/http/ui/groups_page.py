@@ -8,7 +8,7 @@ from barnowl.auth.oidc import oidc_provider_record
 from barnowl.rbac import role_service
 from starlette.status import HTTP_303_SEE_OTHER
 
-from .. import auth_services
+from bearpond.server import auth_services
 from .. import token_auth_gate
 from ..api import dependencies
 from . import page_renderer

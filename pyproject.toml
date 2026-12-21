@@ -2,4 +2,4 @@
 testpaths = ["tests"]
 markers = ["postgres: runs against a throwaway PostgreSQL, which needs docker; skipped where there is none"]
 # lets the test suite import the packages straight from source, without an editable install
-pythonpath = ["bearpond-protocol/src", "bearpond-client/src", "bearpond-server/src"]
+pythonpath = ["bearpond-protocol/src", "bearpond-client/src", "bearpond-server/src", "bearpond-http/src"]

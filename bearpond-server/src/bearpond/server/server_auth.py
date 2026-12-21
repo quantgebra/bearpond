@@ -18,7 +18,6 @@ from sqlalchemy import exc as sqlalchemy_exc
 from . import auth_config
 from . import auth_services
 from . import config
-from . import token_auth_gate
 from .permissions import grant
 from .permissions import grant_rule
 from .permissions import permission_definition
@@ -108,12 +107,6 @@ class ServerAuth:
         self.throttle: login_throttle.LoginThrottle = login_throttle.LoginThrottle()
         self.providers: oidc_providers.OidcProviders = oidc_providers.OidcProviders()
         self.legacy_secrets_dir: Path = settings.secrets_dir or (server_config.db_path.parent / "auth-secrets")
-        is_https_base_url: bool = settings.base_url.startswith("https://")
-        self.gate: token_auth_gate.TokenAuthGate = token_auth_gate.TokenAuthGate(
-            server_config.static_token,
-            SESSION_COOKIE_NAME,
-            True if is_https_base_url else None,
-        )
 
     # ------------------------------------------------------------------------------------------------------------------
     def bind(self, session: orm.Session) -> auth_services.AuthServices:

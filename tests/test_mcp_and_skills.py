@@ -34,9 +34,9 @@ BYTES_README: bytes = b"dataset notes"
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def enforced_mcp_url(repo_root: Path) -> Iterator[str]:
+def enforced_mcp_server(repo_root: Path) -> Iterator[server_module.Server]:
     # a server with auth.mode="enforced" and two repositories ("alpha" with data, "beta" empty)
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -49,16 +49,24 @@ def enforced_mcp_url(repo_root: Path) -> Iterator[str]:
         session.commit()
         conftest.commit_files(alpha_repo, {PATH_JAN: BYTES_JAN})
         conftest.commit_files(beta_repo, {PATH_FEB: BYTES_FEB})
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    try:
+        yield srv
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def make_scoped_api_key(role_name: str, allowed_repo: str) -> str:
+@pytest.fixture
+def enforced_mcp_url(enforced_mcp_server: server_module.Server) -> Iterator[str]:
+    with conftest.running_server(enforced_mcp_server) as url:
+        yield url
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def make_scoped_api_key(srv: server_module.Server, role_name: str, allowed_repo: str) -> str:
     # creates a service account in a role that may only read one repository, and returns a fresh bp_... API key
     token: str = ""
-    with server_module.get_server().auth.open_services() as services:
+    with srv.auth.open_services() as services:
         admin_outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
             services.session
         )
@@ -209,8 +217,10 @@ def test_02_mcp_exposes_only_read_only_tools_and_browses_lake_state(
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_03_mcp_enforces_bearer_authentication_and_per_repository_read_grants(enforced_mcp_url: str) -> None:
-    alpha_only_key: str = make_scoped_api_key("alpha-readers", "alpha")
+def test_03_mcp_enforces_bearer_authentication_and_per_repository_read_grants(
+    enforced_mcp_server: server_module.Server, enforced_mcp_url: str
+) -> None:
+    alpha_only_key: str = make_scoped_api_key(enforced_mcp_server, "alpha-readers", "alpha")
 
     with httpx.Client(base_url=enforced_mcp_url, timeout=30.0) as anonymous:
         unauth: httpx.Response = anonymous.post(
@@ -272,13 +282,15 @@ def test_04_mcp_handles_jsonrpc_and_tool_errors_cleanly(live_server: str) -> Non
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_05_server_skill_is_downloadable_as_markdown_and_zip_and_linked_in_ui(enforced_mcp_url: str) -> None:
-    with server_module.get_server().auth.open_services() as services:
+def test_05_server_skill_is_downloadable_as_markdown_and_zip_and_linked_in_ui(
+    enforced_mcp_server: server_module.Server, enforced_mcp_url: str
+) -> None:
+    with enforced_mcp_server.auth.open_services() as services:
         outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
             services.session
         )
     assert outcome.link is not None
-    alpha_only_key: str = make_scoped_api_key("skill-readers", "alpha")
+    alpha_only_key: str = make_scoped_api_key(enforced_mcp_server, "skill-readers", "alpha")
 
     with httpx.Client(base_url=enforced_mcp_url, timeout=30.0) as anonymous:
         api_refused: httpx.Response = anonymous.get("/skills/bearpond-server/SKILL.md")

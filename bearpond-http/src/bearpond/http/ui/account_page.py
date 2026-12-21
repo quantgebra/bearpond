@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from barnowl.auth.core import auth_error
 from barnowl.auth.core import auth_service
 
-from .. import auth_services
+from bearpond.server import auth_services
 from .. import token_auth_gate
 
 from ..api import dependencies

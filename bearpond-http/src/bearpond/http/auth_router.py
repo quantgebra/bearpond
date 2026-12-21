@@ -28,10 +28,10 @@ from starlette.status import (
     HTTP_429_TOO_MANY_REQUESTS,
 )
 
-from . import auth_services
-from . import server as server_module
+from bearpond.server import auth_services
+from bearpond.server import server as server_module
+from bearpond.server.permissions import actor
 from . import token_auth_gate
-from .permissions import actor
 from .ui import page_renderer
 from .ui import page_resource
 
@@ -212,14 +212,16 @@ class AuthRouter:
     def __init__(
         self,
         services_dependency: Callable[..., Iterator[auth_services.AuthServices] | auth_services.AuthServices],
-        gate_provider: Callable[[], token_auth_gate.TokenAuthGate],
+        gate_provider: Callable[[Request], token_auth_gate.TokenAuthGate],
         prefix: str = "/auth",
         login_page_path: str | None = None,
+        server_provider: Callable[[Request], server_module.Server] | None = None,
         session_factory: Callable[[], orm.Session] | None = None,
     ) -> None:
-        self._get_gate: Callable[[], token_auth_gate.TokenAuthGate] = gate_provider
+        self._get_gate: Callable[[Request], token_auth_gate.TokenAuthGate] = gate_provider
         self._prefix: str = prefix
         self._login_page_path: str | None = login_page_path
+        self._get_server: Callable[[Request], server_module.Server] | None = server_provider
         self._session_factory: Callable[[], orm.Session] | None = session_factory
 
         def attach_services(
@@ -258,7 +260,8 @@ class AuthRouter:
     # ------------------------------------------------------------------------------------------------------------------
     def log_in(self, body: LoginBody, request: Request, response: Response) -> MeResponse:
         services: auth_services.AuthServices = self._get_services(request)
-        self._get_gate().check_origin(request, services)
+        gate: token_auth_gate.TokenAuthGate = self._get_gate(request)
+        gate.check_origin(request, services)
         if not services.config.is_local_enabled:
             raise HTTPException(HTTP_401_UNAUTHORIZED, "Logging in with an account of this server is not enabled.")
         address: str = request.client.host if request.client is not None else "unknown"
@@ -268,14 +271,15 @@ class AuthRouter:
             )
         except auth_error.AuthError as error:
             raise to_http_exception(error) from error
-        self._get_gate().cookie.set(request, response, login_session)
+        gate.cookie.set(request, response, login_session)
         return self._make_me_response(services, login_session)
 
     # ------------------------------------------------------------------------------------------------------------------
     def log_out(self, request: Request, response: Response) -> LogoutResponse:
         services: auth_services.AuthServices = self._get_services(request)
-        self._get_gate().check_origin(request, services)
-        token: str | None = self._get_gate().cookie.get_token(request)
+        gate: token_auth_gate.TokenAuthGate = self._get_gate(request)
+        gate.check_origin(request, services)
+        token: str | None = gate.cookie.get_token(request)
         redirect_url: str | None = None
         if token is not None:
             login_session: login_session_record.LoginSessionRecord | None = services.auth.get_login_session_for_token(
@@ -288,12 +292,14 @@ class AuthRouter:
                 if provider is not None:
                     redirect_url = provider.get_logout_url(services.config.base_url)
             services.auth.end_login_session(services.session, token)
-        self._get_gate().cookie.clear(request, response)
+        gate.cookie.clear(request, response)
         return LogoutResponse(redirect_url=redirect_url)
 
     # ------------------------------------------------------------------------------------------------------------------
     def get_me(self, request: Request) -> MeResponse:
-        found: token_auth_gate.RequestAuth = self._get_gate().require_page_login(request, self._get_services(request))
+        found: token_auth_gate.RequestAuth = self._get_gate(request).require_page_login(
+            request, self._get_services(request)
+        )
         csrf_token: str = "" if found.session is None else found.session.csrf_token
         return MeResponse(
             user_id=found.actor.user_id,
@@ -307,7 +313,7 @@ class AuthRouter:
     # ------------------------------------------------------------------------------------------------------------------
     def change_password(self, body: ChangePasswordBody, request: Request) -> None:
         services: auth_services.AuthServices = self._get_services(request)
-        found: token_auth_gate.RequestAuth = self._get_gate().require_page_login(request, services)
+        found: token_auth_gate.RequestAuth = self._get_gate(request).require_page_login(request, services)
         if found.session is None:
             raise HTTPException(HTTP_400_BAD_REQUEST, "There is no login to change the password of.")
         try:
@@ -329,14 +335,15 @@ class AuthRouter:
     # ------------------------------------------------------------------------------------------------------------------
     def accept_invite(self, token: str, body: AcceptInviteBody, request: Request, response: Response) -> MeResponse:
         services: auth_services.AuthServices = self._get_services(request)
-        self._get_gate().check_origin(request, services)
+        gate: token_auth_gate.TokenAuthGate = self._get_gate(request)
+        gate.check_origin(request, services)
         try:
             login_session: login_session_record.LoginSessionRecord = services.local.accept_invite(
                 services.session, token, body.password
             )
         except auth_error.AuthError as error:
             raise to_http_exception(error) from error
-        self._get_gate().cookie.set(request, response, login_session)
+        gate.cookie.set(request, response, login_session)
         return self._make_me_response(services, login_session)
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -345,7 +352,7 @@ class AuthRouter:
     ) -> RedirectResponse:
         services: auth_services.AuthServices = self._get_services(request)
         safe_next_path: str = make_safe_next_path(next_path)
-        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(request, services)
         response: RedirectResponse
         try:
             provider_url: str | None = flow.begin(request, provider_name, safe_next_path)
@@ -361,8 +368,8 @@ class AuthRouter:
     # ------------------------------------------------------------------------------------------------------------------
     def begin_oidc_inspect(self, provider_name: str, request: Request) -> RedirectResponse:
         services: auth_services.AuthServices = self._get_services(request)
-        self._get_gate().require_page_administrator(request, services)
-        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
+        self._get_gate(request).require_page_administrator(request, services)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(request, services)
         try:
             provider_url: str | None = flow.begin_inspect(request, provider_name)
         except (oidc_provider.OidcLoginError, auth_error.AuthError) as error:
@@ -375,7 +382,7 @@ class AuthRouter:
     # ------------------------------------------------------------------------------------------------------------------
     def finish_oidc_login(self, provider_name: str, request: Request) -> Response:
         services: auth_services.AuthServices = self._get_services(request)
-        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(services)
+        flow: oidc_login_flow.OidcLoginFlow = self._make_oidc_flow(request, services)
         redirect: RedirectResponse = RedirectResponse("/", status_code=HTTP_303_SEE_OTHER)
         outcome: oidc_login_flow.OidcLoginOutcome = flow.finish(request, redirect, provider_name)
         result: Response
@@ -401,12 +408,20 @@ class AuthRouter:
         return services
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _make_oidc_flow(self, services: auth_services.AuthServices) -> oidc_login_flow.OidcLoginFlow:
-        session_factory: Callable[[], orm.Session] = self._session_factory or server_module.get_server().auth.make_session
+    def _make_oidc_flow(
+        self, request: Request, services: auth_services.AuthServices
+    ) -> oidc_login_flow.OidcLoginFlow:
+        session_factory: Callable[[], orm.Session]
+        if self._session_factory is not None:
+            session_factory = self._session_factory
+        elif self._get_server is not None:
+            session_factory = self._get_server(request).auth.make_session
+        else:
+            raise RuntimeError("AuthRouter requires either session_factory or server_provider")
         result: oidc_login_flow.OidcLoginFlow = oidc_login_flow.OidcLoginFlow(
             providers=services.providers,
             oidc=services.oidc,
-            cookie=self._get_gate().cookie,
+            cookie=self._get_gate(request).cookie,
             base_path=f"{self._prefix}/oidc",
             session_factory=session_factory,
         )
@@ -486,7 +501,7 @@ class AuthRouter:
         if self._wants_json_inspect_response(request):
             result = JSONResponse(model.model_dump(), status_code=status_code)
         else:
-            found: token_auth_gate.RequestAuth | None = self._get_gate().recognize_page(request, services)
+            found: token_auth_gate.RequestAuth | None = self._get_gate(request).recognize_page(request, services)
             user_menu: page_renderer.UserMenu | None = None
             if found is not None:
                 user_menu = page_renderer.UserMenu(

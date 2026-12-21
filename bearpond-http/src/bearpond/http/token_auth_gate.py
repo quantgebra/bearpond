@@ -7,10 +7,11 @@ from barnowl.auth.core import user_record
 from barnowl.http import api_key_gate
 from barnowl.http import login_session_gate
 from barnowl.http import session_cookie
+from barnowl.http import user_login_session_and_actors
 from starlette.status import HTTP_403_FORBIDDEN
 
-from . import auth_services
-from .permissions import actor
+from bearpond.server import auth_services
+from bearpond.server.permissions import actor
 
 
 # ======================================================================================================================
@@ -114,9 +115,9 @@ class TokenAuthGate:
     def recognize_page(self, request: Request, services: auth_services.AuthServices) -> RequestAuth | None:
         result: RequestAuth | None = self._recognize_special(request, services)
         if result is None:
-            found: login_session_gate.RecognizedSession[actor.Actor] | None = self._get_session_gate(
-                services
-            ).recognize(request, services.session)
+            found: user_login_session_and_actors.UserLoginSessionAndActor[actor.Actor] | None = (
+                self._get_session_gate(services).recognize(request, services.session)
+            )
             if found is not None:
                 result = RequestAuth(actor=found.actor, session=found.login_session, user=found.user)
         return result
@@ -125,9 +126,9 @@ class TokenAuthGate:
     def recognize_api(self, request: Request, services: auth_services.AuthServices) -> RequestAuth | None:
         result: RequestAuth | None = self._recognize_special(request, services)
         if result is None:
-            found: api_key_gate.RecognizedApiKey[actor.Actor] | None = self._get_api_key_gate(services).recognize(
-                request, services.session
-            )
+            found: user_login_session_and_actors.UserAndActor[actor.Actor] | None = self._get_api_key_gate(
+                services
+            ).recognize(request, services.session)
             if found is not None:
                 result = RequestAuth(actor=found.actor, user=found.user)
         return result

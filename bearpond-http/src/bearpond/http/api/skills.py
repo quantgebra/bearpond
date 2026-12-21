@@ -5,7 +5,7 @@ import zipfile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
 
-from .. import auth_services
+from bearpond.server import auth_services
 from .. import token_auth_gate
 from ..ui import page_resource
 from . import dependencies
@@ -20,7 +20,7 @@ SKILL_ARCHIVE_FILENAME: str = "bearpond-server-skill.zip"
 # ----------------------------------------------------------------------------------------------------------------------
 def read_bundled_server_skill_text() -> str:
     return (
-        importlib.resources.files("bearpond.server")
+        importlib.resources.files("bearpond.http")
         .joinpath("skills")
         .joinpath(SERVER_SKILL_NAME)
         .joinpath(SKILL_MARKDOWN_FILENAME)
@@ -43,7 +43,7 @@ def _require_skill_downloader(
     services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
 ) -> token_auth_gate.RequestAuth:
     # downloadable both from the web UI (via login cookie) and from curl/scripts (via Authorization: Bearer)
-    gate: token_auth_gate.TokenAuthGate = dependencies.get_auth_gate()
+    gate: token_auth_gate.TokenAuthGate = dependencies.get_auth_gate(request)
     request_auth: token_auth_gate.RequestAuth | None = gate.recognize_api(request, services)
     if request_auth is None:
         request_auth = gate.recognize_page(request, services)

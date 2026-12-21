@@ -30,9 +30,9 @@ CONTENT: bytes = b"fake parquet bytes"
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def enforced_url(repo_root: Path) -> Iterator[str]:
+def enforced_server(repo_root: Path) -> Iterator[server_module.Server]:
     # a server that makes people log in, with two repositories, one of which has a file in it
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -44,16 +44,24 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
         srv.create_repository(session, "beta")
         session.commit()
         conftest.commit_files(alpha_repo, {HIVE_PATH: CONTENT})
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    try:
+        yield srv
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def admin(enforced_url: str) -> Iterator[httpx.Client]:
+def enforced_url(enforced_server: server_module.Server) -> Iterator[str]:
+    with conftest.running_server(enforced_server) as url:
+        yield url
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def admin(enforced_server: server_module.Server, enforced_url: str) -> Iterator[httpx.Client]:
     # the first administrator, who has chosen a password with the link that the server made and is logged in
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
             services.session
         )
@@ -335,7 +343,7 @@ def test_10_the_login_settings_are_changed_unless_that_would_lock_everyone_out(a
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_11_an_oidc_provider_is_added_with_its_secret_changed_and_removed(
-    admin: httpx.Client, repo_root: Path
+    admin: httpx.Client, enforced_server: server_module.Server, repo_root: Path
 ) -> None:
     provider: dict[str, str | list[str]] = {
         "provider_name": "authentik",
@@ -363,7 +371,7 @@ def test_11_an_oidc_provider_is_added_with_its_secret_changed_and_removed(
         {**provider, "secret": "", "label": "Staff login"},
     )
     login_page: httpx.Response = admin.get("/login")
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         provider_record: oidc_provider_record.OidcProviderRecord | None = (
             oidc_provider_record.OidcProviderRecord.get_by_provider_name(services.session, "authentik")
         )
@@ -486,10 +494,10 @@ class InMemoryOidcIdp:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_roles(
-    admin: httpx.Client, enforced_url: str
+    admin: httpx.Client, enforced_server: server_module.Server, enforced_url: str
 ) -> None:
     idp: InMemoryOidcIdp = InMemoryOidcIdp()
-    server_module.get_server().auth.providers = oidc_providers.OidcProviders(idp.transport)
+    enforced_server.auth.providers = oidc_providers.OidcProviders(idp.transport)
     alice_claims: dict[str, object] = {
         "sub": "alice-sub-1",
         "preferred_username": "alice",
@@ -540,7 +548,7 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
         f"/auth/oidc/idp/callback?error=access_denied&error_description=Cancelled&state={failed_state}"
     )
 
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         alice_before_login: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
             services.session, InMemoryOidcIdp.ISSUER, "alice"
         )
@@ -568,7 +576,7 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
     assert "Alice Quant" in users_html
     assert 'title="mapped from provider groups">writers</span>' in users_html
 
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         alice_user: user_record.UserRecord | None = user_record.UserRecord.get_by_issuer_and_username(
             services.session, InMemoryOidcIdp.ISSUER, "alice"
         )

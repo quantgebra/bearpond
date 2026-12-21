@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from barnowl.auth.core import auth_error
 from barnowl.auth.core import token_secrets
 
-from .. import auth_services
+from bearpond.server import auth_services
 from .. import token_auth_gate
 
 from ..api import dependencies
@@ -94,7 +94,9 @@ class PageResource:
     def _require_viewer(self, request: Request, services: auth_services.AuthServices) -> token_auth_gate.RequestAuth:
         # somebody who may see the server; a person who is not logged in is sent to log in, unless nobody can log in
         # because the server only takes the shared token
-        found: token_auth_gate.RequestAuth | None = dependencies.get_auth_gate().recognize_page(request, services)
+        found: token_auth_gate.RequestAuth | None = dependencies.get_auth_gate(request).recognize_page(
+            request, services
+        )
         if found is None:
             if services.config.mode == "enforced":
                 raise LoginRequiredError(self._make_next_path(request))
@@ -127,7 +129,7 @@ class PageResource:
     ) -> token_auth_gate.RequestAuth:
         # a form that changes something has to come from this server's own pages, and carry the secret of the login
         # that the page was made for, so that another site cannot make the browser submit it
-        dependencies.get_auth_gate().check_origin(request, services)
+        dependencies.get_auth_gate(request).check_origin(request, services)
         found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
         if found.session is not None and not token_secrets.is_same_token(csrf_token, found.session.csrf_token):
             raise PageRefusedError(403, "This form is out of date. Go back, reload the page and try again.")

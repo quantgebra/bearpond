@@ -21,9 +21,9 @@ CONTENT: bytes = b"fake parquet bytes"
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def enforced_url(repo_root: Path) -> Iterator[str]:
+def enforced_server(repo_root: Path) -> Iterator[server_module.Server]:
     # a server that makes people log in, with two repositories, one of which has a file in it
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -35,16 +35,24 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
         srv.create_repository(session, "beta")
         session.commit()
         conftest.commit_files(alpha_repo, {HIVE_PATH: CONTENT})
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    try:
+        yield srv
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def admin(enforced_url: str) -> Iterator[httpx.Client]:
+def enforced_url(enforced_server: server_module.Server) -> Iterator[str]:
+    with conftest.running_server(enforced_server) as url:
+        yield url
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def admin(enforced_server: server_module.Server, enforced_url: str) -> Iterator[httpx.Client]:
     # the first administrator, who has chosen a password with the link that the server made and is logged in
-    with server_module.get_server().auth.open_services() as services:
+    with enforced_server.auth.open_services() as services:
         outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
             services.session
         )

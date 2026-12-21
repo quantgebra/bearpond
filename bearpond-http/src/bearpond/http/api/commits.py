@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
 
 from bearpond.protocol import types
-from .. import commit_record
-from .. import repository
+from bearpond.server import commit_record
+from bearpond.server import repository
 from . import dependencies
 
 router: APIRouter = APIRouter(

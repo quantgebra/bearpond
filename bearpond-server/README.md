@@ -1,13 +1,14 @@
 # bearpond-server
 
-The server for [bearpond](https://github.com/quantgebra/bearpond), a small transactional data lake: versioned collections of files with atomic commits, content-addressed storage, and verified local mirrors.
+The HTTP-free domain engine for [bearpond](https://github.com/quantgebra/bearpond), a small transactional data lake: versioned collections of files with atomic commits, content-addressed storage, SQLAlchemy/Alembic metadata (`SQLite` or `PostgreSQL`), and `barnowl-auth` / `barnowl-rbac` permissions.
 
-One server process hosts many repositories, all sharing one SQLite metadata database and one content-addressed object store, and serves the web UI and HTTP API described below. Clients use the [`bearpond`](https://github.com/quantgebra/bearpond/tree/main/bearpond-client) package.
+`bearpond-server` contains no FastAPI, Starlette, Jinja2, Uvicorn, or `barnowl-http` dependencies. The HTTP API, Streamable HTTP MCP endpoint, and Jinja2 Web UI live in [`bearpond-http`](https://github.com/quantgebra/bearpond/tree/main/bearpond-http); workspace sync clients use [`bearpond`](https://github.com/quantgebra/bearpond/tree/main/bearpond-client).
 
 Requires Python 3.11+.
 
 ```bash
-pip install bearpond-server     # FastAPI, uvicorn, PyYAML; also installs bearpond-protocol and the bearpond-server command
+pip install bearpond-server     # pure domain library (no web stack or CLI)
+pip install bearpond-http       # adds FastAPI HTTP API, /mcp, Jinja2 web UI, and `bearpond-http` CLI (`serve`, `auth`)
 ```
 
 ## Running the server
@@ -25,10 +26,10 @@ object_store_root: objects
 ```
 
 ```bash
-bearpond-server serve --config-dir /path/to/config --port 8000
+bearpond-http serve --config-dir /path/to/config --port 8000
 ```
 
-`--config-dir` can be left out when `BEARPOND_CONFIG_DIR` names the folder, and `--host` is `127.0.0.1` unless you give another. `BEARPOND_DATABASE_URL`, when it is set, takes the place of `database_url` in `server.yaml`, so that a PostgreSQL password can be kept in the environment rather than in a file. The server logs to standard error, with the time on every line. `uvicorn bearpond.server.api.app:app` with `BEARPOND_CONFIG_DIR` set also runs it, for development.
+`--config-dir` can be left out when `BEARPOND_CONFIG_DIR` names the folder, and `--host` is `127.0.0.1` unless you give another. `BEARPOND_DATABASE_URL`, when it is set, takes the place of `database_url` in `server.yaml`, so that a PostgreSQL password can be kept in the environment rather than in a file. The server logs to standard error, with the time on every line. `uvicorn --factory bearpond.http.cli:create_app_from_env` with `BEARPOND_CONFIG_DIR` set also runs it, for development.
 
 `GET /health` answers `{"status": "ok"}` when the server and its database are up. It needs no login, so whatever starts the server can wait on it.
 
@@ -49,7 +50,7 @@ auth:
 Authentication comes from [`barnowl-auth`](https://github.com/quantgebra/barnowl-py), with roles in `barnowl-rbac` and FastAPI integration in `barnowl-http`. OIDC client secrets and pending logins are stored in the database.
 
 - **First administrator.** A server with no accounts makes the account `admin` when it starts and writes a one-time link to its log: open it to choose the password. The link is made again on every start until it has been used.
-- **When nobody can log in,** the person who runs the server makes links on the server's machine, with the same config folder: `bearpond-server auth --config-dir DIR first-administrator` (a new link for `admin`), `... create-invite NAME` (a new account), and `... reset-link NAME` (a new password).
+- **When nobody can log in,** the person who runs the server makes links on the server's machine, with the same config folder: `bearpond-http auth --config-dir DIR first-administrator` (a new link for `admin`), `... create-invite NAME` (a new account), and `... reset-link NAME` (a new password).
 - **Permissions.** `read` and `write` can be limited to one repository, and `admin` does everything: it is the only permission that makes a repository. Whoever has any permission may see the server. Out of the box the role `viewers` reads every repository, `writers` reads and writes every repository (and may revert), and `administrators` administer; administrators can add roles and change the rules.
 - **Authors.** A person who is logged in is the author of what they commit, whatever the client sends as the user.
 - **Logging in.** The endpoints are under `/auth` (`options`, `login`, `logout`, `me`, `password`, `invite/{token}` and, for OIDC providers, `oidc/{provider}/login`). A person who is logged in has a cookie, and anything that changes something also sends the `X-CSRF-Token` that `login` and `me` return.

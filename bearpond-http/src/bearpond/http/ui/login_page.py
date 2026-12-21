@@ -9,8 +9,8 @@ from barnowl.auth.oidc import oidc_provider
 from barnowl.auth.oidc import oidc_provider_record
 from starlette.status import HTTP_303_SEE_OTHER
 
+from bearpond.server import auth_services
 from .. import auth_router
-from .. import auth_services
 from .. import token_auth_gate
 
 from ..api import dependencies
@@ -102,7 +102,8 @@ class LoginPage(page_resource.PageResource):
     ) -> Response:
         # a login that works ends on the page the person was going to, with the cookie of the login; one that does not
         # shows the form again with what went wrong, keeping the user name
-        dependencies.get_auth_gate().check_origin(request, services)
+        gate: token_auth_gate.TokenAuthGate = dependencies.get_auth_gate(request)
+        gate.check_origin(request, services)
         safe_next_path: str = auth_router.make_safe_next_path(next_path)
         address: str = request.client.host if request.client is not None else "unknown"
         response: Response
@@ -115,7 +116,7 @@ class LoginPage(page_resource.PageResource):
                 services.session, username, password, address
             )
             response = RedirectResponse(safe_next_path, status_code=HTTP_303_SEE_OTHER)
-            dependencies.get_auth_gate().cookie.set(request, response, login_session)
+            gate.cookie.set(request, response, login_session)
         except auth_error.AuthError as error:
             status_code: int = _STATUS_BY_ERROR_KIND.get(error.kind, 400)
             response = self._send_login(services, safe_next_path, username, error.message, status_code)
@@ -130,25 +131,20 @@ class LoginPage(page_resource.PageResource):
     ) -> Response:
         # ends the login, and the one at the provider too when the person logged in through one that can end it
         found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
-        token: str | None = dependencies.get_auth_gate().cookie.get_token(request)
+        gate: token_auth_gate.TokenAuthGate = dependencies.get_auth_gate(request)
+        token: str | None = gate.cookie.get_token(request)
         redirect_path: str = "/login"
         if found.session is not None:
-            provider_record: oidc_provider_record.OidcProviderRecord | None = (
-                oidc_provider_record.OidcProviderRecord.get_by_provider_id(
-                    services.session, found.session.provider_id
-                )
+            provider: oidc_provider.OidcProvider | None = services.providers.find_provider_by_id(
+                services.session, found.session.provider_id
             )
-            if provider_record is not None:
-                provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
-                    services.session, provider_record.provider_name
-                )
-                if provider is not None:
-                    redirect_path = provider.get_logout_url(services.config.base_url) or redirect_path
+            if provider is not None:
+                redirect_path = provider.get_logout_url(services.config.base_url) or redirect_path
         if token is not None:
             services.auth.end_login_session(services.session, token)
 
         response: RedirectResponse = RedirectResponse(redirect_path, status_code=HTTP_303_SEE_OTHER)
-        dependencies.get_auth_gate().cookie.clear(request, response)
+        gate.cookie.clear(request, response)
         return response
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -162,9 +158,9 @@ class LoginPage(page_resource.PageResource):
     ) -> HTMLResponse:
         # the form for an account of this server, when there are any, and a button for each provider
         providers: list[ProviderButton] = []
-        for settings in oidc_provider_record.OidcProviderRecord.get_all_settings(services.session):
-            href: str = f"/auth/oidc/{quote(settings.provider_name)}/login?next={quote(next_path, safe='/')}"
-            providers.append(ProviderButton(label=settings.label, href=href))
+        for option in oidc_provider_record.OidcProviderRecord.get_all_options(services.session):
+            href: str = f"/auth/oidc/{quote(option.provider_name)}/login?next={quote(next_path, safe='/')}"
+            providers.append(ProviderButton(label=option.label, href=href))
         model: LoginModel = LoginModel(
             next_path=next_path,
             is_local_enabled=services.config.is_local_enabled,

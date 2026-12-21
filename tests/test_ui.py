@@ -31,9 +31,9 @@ def ui(live_server: str) -> Iterator[httpx.Client]:
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def enforced_url(repo_root: Path) -> Iterator[str]:
+def enforced_server(repo_root: Path) -> Iterator[server_module.Server]:
     # a server that makes people log in, with two repositories, one of which has a file in it
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -45,17 +45,25 @@ def enforced_url(repo_root: Path) -> Iterator[str]:
         srv.create_repository(session, "beta")
         session.commit()
         conftest.commit_files(alpha_repo, {HIVE_PATH: CONTENT})
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    try:
+        yield srv
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def make_invite_path(username: str, group_names: list[str]) -> str:
+@pytest.fixture
+def enforced_url(enforced_server: server_module.Server) -> Iterator[str]:
+    with conftest.running_server(enforced_server) as url:
+        yield url
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def make_invite_path(srv: server_module.Server, username: str, group_names: list[str]) -> str:
     # the path of the link that an administrator sends a new person, or that the server makes for the first
     # administrator when nobody can log in yet
     link: local_authentication.InviteLink
-    with server_module.get_server().auth.open_services() as services:
+    with srv.auth.open_services() as services:
         if username == "admin":
             outcome: local_authentication.FirstAdministratorOutcome = services.local.ensure_first_administrator(
                 services.session
@@ -196,8 +204,10 @@ def test_09_a_person_who_is_not_logged_in_is_sent_to_log_in(enforced_url: str) -
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_10_the_first_administrator_chooses_a_password_with_the_link_and_is_logged_in(enforced_url: str) -> None:
-    invite_path: str = make_invite_path("admin", [])
+def test_10_the_first_administrator_chooses_a_password_with_the_link_and_is_logged_in(
+    enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    invite_path: str = make_invite_path(enforced_server, "admin", [])
 
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
         invite_page: httpx.Response = browser.get(invite_path)
@@ -221,10 +231,13 @@ def test_10_the_first_administrator_chooses_a_password_with_the_link_and_is_logg
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_11_a_person_logs_in_with_the_form_and_lands_where_they_were_going(enforced_url: str) -> None:
+def test_11_a_person_logs_in_with_the_form_and_lands_where_they_were_going(
+    enforced_server: server_module.Server, enforced_url: str
+) -> None:
     with httpx.Client(base_url=enforced_url, timeout=30.0) as first_browser:
         first_browser.post(
-            make_invite_path("admin", []), data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD}
+            make_invite_path(enforced_server, "admin", []),
+            data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD},
         )
 
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
@@ -244,8 +257,10 @@ def test_11_a_person_logs_in_with_the_form_and_lands_where_they_were_going(enfor
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_12_logging_out_needs_the_secret_of_the_page_and_ends_the_login(enforced_url: str) -> None:
-    invite_path: str = make_invite_path("admin", [])
+def test_12_logging_out_needs_the_secret_of_the_page_and_ends_the_login(
+    enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    invite_path: str = make_invite_path(enforced_server, "admin", [])
 
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
         browser.post(invite_path, data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD})
@@ -261,8 +276,10 @@ def test_12_logging_out_needs_the_secret_of_the_page_and_ends_the_login(enforced
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_13_a_person_changes_their_password_on_the_account_page(enforced_url: str) -> None:
-    invite_path: str = make_invite_path("viv", ["viewers"])
+def test_13_a_person_changes_their_password_on_the_account_page(
+    enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    invite_path: str = make_invite_path(enforced_server, "viv", ["viewers"])
 
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
         browser.post(invite_path, data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD})
@@ -286,8 +303,10 @@ def test_13_a_person_changes_their_password_on_the_account_page(enforced_url: st
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def test_14_a_person_in_no_group_is_told_to_ask_for_one(enforced_url: str) -> None:
-    invite_path: str = make_invite_path("nobody", [])
+def test_14_a_person_in_no_group_is_told_to_ask_for_one(
+    enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    invite_path: str = make_invite_path(enforced_server, "nobody", [])
 
     with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
         browser.post(invite_path, data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD})

@@ -62,12 +62,12 @@ Requires Python 3.11+.
 
 ```bash
 pip install bearpond            # client only: clone, add, commit, pull, revert
-pip install bearpond-server     # the server, a separate distribution
+pip install bearpond-http       # HTTP server, MCP, web UI, and bearpond-server domain engine
 ```
 
 ```bash
 export BEARPOND_CONFIG_DIR=/path/to/config          # holds server.yaml
-uvicorn bearpond.server.api.app:app --port 8000
+bearpond-http serve --port 8000
 
 bearpond login http://localhost:8000      # only when the server makes people log in: paste an API key
 bearpond repo-create http://localhost:8000/trades
@@ -82,12 +82,13 @@ Full instructions live with each package, see below.
 
 ## Packages
 
-bearpond has three distributions: client, server and the wire protocol they share. Authentication, role-based access control, and FastAPI gates come from `barnowl-py` (`barnowl-auth`, `barnowl-rbac`, `barnowl-http`).
+bearpond has four distributions: client, HTTP delivery, domain server, and the wire protocol they share. Authentication, role-based access control, and FastAPI gates come from `barnowl-py` (`barnowl-auth`, `barnowl-rbac`, `barnowl-http`).
 
 | Package | PyPI name | What it is |
 |---|---|---|
 | [`bearpond-client`](bearpond-client) | `bearpond` | workspace client and CLI: add, rm, commit, pull, revert, status, log |
-| [`bearpond-server`](bearpond-server) | `bearpond-server` | FastAPI server, metadata and object stores, web UI, HTTP API, configuration |
+| [`bearpond-http`](bearpond-http) | `bearpond-http` | FastAPI HTTP API, Streamable HTTP MCP (`/mcp`), Jinja2 web UI, and `bearpond-http` (`serve`, `auth`) CLI |
+| [`bearpond-server`](bearpond-server) | `bearpond-server` | HTTP-free domain library: repositories, transactions, metadata/object stores, migrations, and RBAC |
 | [`bearpond-protocol`](bearpond-protocol) | `bearpond-protocol` | the wire format shared by client and server |
 
 ## How it works
@@ -106,7 +107,8 @@ Layout of this repo:
 
 ```
 bearpond-protocol/src/bearpond/protocol/      # the wire protocol shared by server and client (bearpond-protocol on PyPI)
-bearpond-server/src/bearpond/server/          # FastAPI app, repository, transaction, metadata store, object store, web pages (bearpond-server)
+bearpond-server/src/bearpond/server/          # HTTP-free domain: repository, transaction, metadata/object stores, migrations, RBAC (bearpond-server)
+bearpond-http/src/bearpond/http/              # FastAPI app factory, HTTP API, /mcp, skills, Jinja2 web pages (bearpond-http)
 bearpond-client/src/bearpond/client/          # workspace client + CLI (add/rm/commit/pull/revert/status) (bearpond)
 tests/                                        # pytest suite (domain, API, client end-to-end) — spans the packages
 ```
@@ -114,11 +116,11 @@ tests/                                        # pytest suite (domain, API, clien
 ## Development
 
 ```bash
-pip install -e ../barnowl-py/barnowl-auth -e ../barnowl-py/barnowl-rbac -e ../barnowl-py/barnowl-http -e bearpond-protocol -e "bearpond-server[dev]" -e "bearpond-client[dev]"
+pip install -e ../barnowl-py/barnowl-auth -e ../barnowl-py/barnowl-rbac -e ../barnowl-py/barnowl-http -e bearpond-protocol -e "bearpond-server[dev]" -e "bearpond-http[dev]" -e "bearpond-client[dev]"
 python -m pytest        # domain, API over live HTTP, end-to-end client flows
 ```
 
-The web UI is in `bearpond-server/src/bearpond/server/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
+The web UI is in `bearpond-http/src/bearpond/http/ui/`. Each group of pages is a `PageResource` subclass (`RepositoriesPage`, `LoginPage`, ...) whose routes read what a page shows and pass it as a pydantic model to a [Jinja2](https://jinja.palletsprojects.com) template in `ui/templates/`. Every page template extends `layout.html`, which draws the sidebar and the top bar. Templates hold no logic beyond loops and flags that the model sets, and they escape everything they are given. `ui/static/` holds the one stylesheet and two small scripts: `theme.js` sets the light or dark theme before the page is drawn, and `live.js` shows times in the viewer's time zone, toggles the theme and the menu, and runs the search as you type. The pages work without JavaScript. There is nothing to build: Jinja2 reads a template again when it changes, so editing one and reloading the page is enough.
 
 ## Roadmap
 

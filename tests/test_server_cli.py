@@ -1,12 +1,15 @@
 import argparse
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import orm
 
 import conftest
-from bearpond.server import cli
+from bearpond.http import cli
 from bearpond.server import config
 from bearpond.server import server as server_module
 
@@ -23,7 +26,7 @@ def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder: Path = tmp_path / "config"
     folder.mkdir()
     (folder / "server.yaml").write_text(SERVER_YAML, encoding="utf-8")
-    for env_var in [config.CONFIG_DIR_ENV_VAR, config.STATIC_TOKEN_ENV_VAR, cli.DATABASE_URL_ENV_VAR]:
+    for env_var in [cli.CONFIG_DIR_ENV_VAR, cli.STATIC_TOKEN_ENV_VAR, cli.DATABASE_URL_ENV_VAR]:
         monkeypatch.delenv(env_var, raising=False)
     return folder
 
@@ -31,10 +34,12 @@ def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def enforced_url(config_dir: Path) -> Iterator[str]:
-    server_module.configure(cli.resolve_server_config(config_dir))
-    with conftest.running_server() as url:
-        yield url
-    server_module.close()
+    srv: server_module.Server = server_module.Server(cli.resolve_server_config(config_dir))
+    try:
+        with conftest.running_server(srv) as url:
+            yield url
+    finally:
+        srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -55,7 +60,7 @@ def test_02_the_settings_are_those_of_the_folder_given_or_named_by_the_environme
     other_dir: Path = tmp_path / "other"
     other_dir.mkdir()
     (other_dir / "server.yaml").write_text("db_path: elsewhere.sqlite\n", encoding="utf-8")
-    monkeypatch.setenv(config.CONFIG_DIR_ENV_VAR, str(other_dir))
+    monkeypatch.setenv(cli.CONFIG_DIR_ENV_VAR, str(other_dir))
 
     from_environment: config.ServerConfig = cli.resolve_server_config(None)
     from_option: config.ServerConfig = cli.resolve_server_config(config_dir)
@@ -70,7 +75,7 @@ def test_03_the_database_address_and_the_shared_token_come_from_the_environment(
     config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(cli.DATABASE_URL_ENV_VAR, "postgresql+psycopg://bearpond:secret@db.internal/bearpond")
-    monkeypatch.setenv(config.STATIC_TOKEN_ENV_VAR, "shared-token")
+    monkeypatch.setenv(cli.STATIC_TOKEN_ENV_VAR, "shared-token")
 
     server_config: config.ServerConfig = cli.resolve_server_config(config_dir)
 
@@ -101,3 +106,59 @@ def test_05_the_person_who_runs_the_server_makes_links_with_the_auth_command(
     assert invite_exit_code == 0
     assert 'The account "carol" is made.' in invite_printed
     assert unknown_exit_code == 1
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_06_bearpond_server_domain_imports_no_http_or_web_packages() -> None:
+    # importing the domain package must never load FastAPI, Starlette, Uvicorn, Jinja2, barnowl.http, or bearpond.http,
+    # and bearpond.server exposes no cli module of its own
+    check_code: str = (
+        "import importlib.util, sys\n"
+        "import bearpond.server\n"
+        "import bearpond.server.auth_services\n"
+        "import bearpond.server.auth_tool\n"
+        "import bearpond.server.config\n"
+        "import bearpond.server.repository\n"
+        "import bearpond.server.server_auth\n"
+        "assert importlib.util.find_spec('bearpond.server.cli') is None\n"
+        "forbidden = ('fastapi', 'starlette', 'uvicorn', 'jinja2', 'barnowl.http', 'bearpond.http')\n"
+        "loaded = [name for name in sys.modules if any(name == f or name.startswith(f + '.') for f in forbidden)]\n"
+        "assert not loaded, f'domain imported web modules: {loaded}'\n"
+    )
+    completed: subprocess.CompletedProcess[str] = subprocess.run(
+        [sys.executable, "-c", check_code], capture_output=True, text=True, check=False
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_07_two_independent_servers_and_http_apps_coexist_in_one_process(tmp_path: Path) -> None:
+    srv_a: server_module.Server = server_module.Server(
+        config.ServerConfig(
+            db_path=tmp_path / "a" / "bearpond.sqlite",
+            object_store_root=tmp_path / "a" / "objects",
+        )
+    )
+    srv_b: server_module.Server = server_module.Server(
+        config.ServerConfig(
+            db_path=tmp_path / "b" / "bearpond.sqlite",
+            object_store_root=tmp_path / "b" / "objects",
+        )
+    )
+    try:
+        with orm.Session(srv_a.engine, expire_on_commit=False) as session_a:
+            srv_a.create_repository(session_a, "only-on-a")
+            session_a.commit()
+        with orm.Session(srv_b.engine, expire_on_commit=False) as session_b:
+            srv_b.create_repository(session_b, "only-on-b")
+            session_b.commit()
+
+        with conftest.running_server(srv_a) as url_a, conftest.running_server(srv_b) as url_b:
+            repos_a: list[dict[str, str]] = httpx.get(f"{url_a}/repos", timeout=10.0).json()
+            repos_b: list[dict[str, str]] = httpx.get(f"{url_b}/repos", timeout=10.0).json()
+
+        assert [r["name"] for r in repos_a] == ["only-on-a"]
+        assert [r["name"] for r in repos_b] == ["only-on-b"]
+    finally:
+        srv_a.close()
+        srv_b.close()

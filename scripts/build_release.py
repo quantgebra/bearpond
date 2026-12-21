@@ -17,6 +17,7 @@ RELEASE_NAME: str = "bearpond-server"
 PACKAGE_SPECS: list[str] = [
     "bearpond-protocol",
     "bearpond-server[postgres]",
+    "bearpond-http",
 ]
 LOCAL_BARNOWL_SPECS: list[str] = [
     "barnowl-auth",
@@ -36,7 +37,7 @@ Installing this release by hand, with the Python that BUILD-INFO names (YardDog'
 
     python3 -m venv venv
     venv/bin/pip install --no-index --find-links wheels --require-hashes -r requirements.txt
-    venv/bin/bearpond-server serve --config-dir /path/to/config --port 8000
+    venv/bin/bearpond-http serve --config-dir /path/to/config --port 8000
 
 Nothing is downloaded: every wheel the server needs is in wheels/, and requirements.txt pins each one by its
 hash.

@@ -15,15 +15,14 @@ from barnowl.rbac import role_record
 from sqlalchemy import orm
 from starlette.status import HTTP_303_SEE_OTHER
 
-from .. import auth_config
-from .. import auth_services
-from .. import auth_settings_service
-from .. import server as server_module
-from .. import server_auth
+from bearpond.server import auth_config
+from bearpond.server import auth_services
+from bearpond.server import auth_settings_service
+from bearpond.server import server_auth
+from bearpond.server.permissions import grant
+from bearpond.server.permissions import grant_rule
+from bearpond.server.permissions import permission_definition
 from .. import token_auth_gate
-from ..permissions import grant
-from ..permissions import grant_rule
-from ..permissions import permission_definition
 from ..api import dependencies
 from . import page_renderer
 from . import page_resource
@@ -318,7 +317,7 @@ class AccessPage(page_resource.PageResource):
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        return self._send_access(services, session, found, None, None, 200)
+        return self._send_access(request, services, session, found, None, None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
     def update_settings(
@@ -337,7 +336,7 @@ class AccessPage(page_resource.PageResource):
             session_duration_minutes=session_duration_minutes, is_local_enabled=is_local_enabled
         )
         return self._run_then_show_access(
-            services, session, found, lambda: services.settings.update_settings(session, settings)
+            request, services, session, found, lambda: services.settings.update_settings(session, settings)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -466,14 +465,16 @@ class AccessPage(page_resource.PageResource):
         try:
             check: oidc_settings.ProviderCheck = services.oidc_settings.check_provider(session, provider_name)
             if check.has_worked:
-                response = self._send_access(services, session, found, f"{provider_name}: {check.message}", None, 200)
+                response = self._send_access(
+                    request, services, session, found, f"{provider_name}: {check.message}", None, 200
+                )
             else:
                 error_message: str = f"{provider_name} could not be used: {check.message}"
-                response = self._send_access(services, session, found, None, error_message, 400)
+                response = self._send_access(request, services, session, found, None, error_message, 400)
         except auth_error.AuthError as error:
             services.session.rollback()
             response = self._send_access(
-                services, session, found, None, error.message, page_resource.get_status_code(error)
+                request, services, session, found, None, error.message, page_resource.get_status_code(error)
             )
         return response
 
@@ -489,7 +490,7 @@ class AccessPage(page_resource.PageResource):
         # removes the provider with its secret, its mappings and the groups that it sent
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         return self._run_then_show_access(
-            services, session, found, lambda: self._remove_provider(services, provider_name)
+            request, services, session, found, lambda: self._remove_provider(services, provider_name)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -527,7 +528,7 @@ class AccessPage(page_resource.PageResource):
                 rules.append(grant_rule.GrantRule(role_name=group_name, grants=[new_grant]))
             services.settings.replace_rules(session, rules)
 
-        return self._run_then_show_access(services, session, found, add)
+        return self._run_then_show_access(request, services, session, found, add)
 
     # ------------------------------------------------------------------------------------------------------------------
     def remove_grant(
@@ -553,11 +554,12 @@ class AccessPage(page_resource.PageResource):
                     rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
             services.settings.replace_rules(session, rules)
 
-        return self._run_then_show_access(services, session, found, remove)
+        return self._run_then_show_access(request, services, session, found, remove)
 
     # ------------------------------------------------------------------------------------------------------------------
     def _send_access(
         self,
+        request: Request,
         services: auth_services.AuthServices,
         session: orm.Session,
         found: token_auth_gate.RequestAuth,
@@ -637,7 +639,7 @@ class AccessPage(page_resource.PageResource):
             dangling_texts=dangling_texts,
             group_names=group_names,
             permission_options=permission_options,
-            repo_names=server_module.get_server().list_repositories(session),
+            repo_names=dependencies.get_server(request).list_repositories(session),
             csrf_token=self._get_csrf_token(found),
             notice_message=notice_message,
             error_message=error_message,
@@ -651,6 +653,7 @@ class AccessPage(page_resource.PageResource):
     # ------------------------------------------------------------------------------------------------------------------
     def _run_then_show_access(
         self,
+        request: Request,
         services: auth_services.AuthServices,
         session: orm.Session,
         found: token_auth_gate.RequestAuth,
@@ -663,7 +666,7 @@ class AccessPage(page_resource.PageResource):
         except auth_error.AuthError as error:
             services.session.rollback()
             response = self._send_access(
-                services, session, found, None, error.message, page_resource.get_status_code(error)
+                request, services, session, found, None, error.message, page_resource.get_status_code(error)
             )
         return response
 

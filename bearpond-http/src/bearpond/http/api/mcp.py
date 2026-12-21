@@ -9,14 +9,13 @@ from sqlalchemy import orm
 from starlette.status import HTTP_200_OK, HTTP_202_ACCEPTED, HTTP_400_BAD_REQUEST
 
 from bearpond.protocol import types
-from .. import commit_record
-from .. import object_record
-from .. import repository
-from .. import server as server_module
-from .. import server_auth
+from bearpond.server import commit_record
+from bearpond.server import object_record
+from bearpond.server import repository
+from bearpond.server import server as server_module
+from bearpond.server import server_auth
 from .. import token_auth_gate
 from . import dependencies
-from . import repos
 
 router: APIRouter = APIRouter(prefix="/mcp", tags=["mcp"])
 
@@ -627,7 +626,7 @@ def _tool_list_repositories(
     summaries: list[types.RepositorySummary] = []
     for repo_name in server.list_repositories(session):
         if request_auth.actor.can(server_auth.PERMISSION_READ, repo_name):
-            summary: types.RepositorySummary = repos.build_repository_summary(session, repo_name)
+            summary: types.RepositorySummary = server.get_repository_summary(session, repo_name)
             summaries.append(summary)
     return ListRepositoriesResult(repositories=summaries)
 
@@ -640,7 +639,7 @@ def _tool_get_repository_summary(
     server: server_module.Server,
 ) -> types.RepositorySummary:
     repo: repository.Repository = _require_readable_repository(args.repo_name, request_auth, session, server)
-    return repos.build_repository_summary(repo.session, repo.name)
+    return server.get_repository_summary(repo.session, repo.name)
 
 
 # ----------------------------------------------------------------------------------------------------------------------

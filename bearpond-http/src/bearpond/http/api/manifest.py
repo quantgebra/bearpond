@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from starlette.status import HTTP_404_NOT_FOUND
 
 from bearpond.protocol import types
-from .. import repository
+from bearpond.server import repository
 from . import dependencies
 
 router: APIRouter = APIRouter(

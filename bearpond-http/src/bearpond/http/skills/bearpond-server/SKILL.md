@@ -1,16 +1,16 @@
 ---
 name: bearpond-server
 description: >-
-  Configure, run, administer, and connect AI agents to a BearPond server (bearpond-server).
-  Use when writing server.yaml, starting or health-checking bearpond-server, configuring
+  Configure, run, administer, and connect AI agents to a BearPond server (bearpond-http and bearpond-server).
+  Use when writing server.yaml, starting or health-checking bearpond-http serve, configuring
   SQLite or PostgreSQL storage, bootstrapping the first administrator, creating user invites
-  or password-reset links via bearpond-server auth, managing roles, OIDC providers, service
+  or password-reset links via bearpond-http auth, managing roles, OIDC providers, service
   accounts, API keys, and repository grant rules, or connecting an MCP client to /mcp.
 ---
 
-# BearPond Server Administration & MCP Guide (`bearpond-server`)
+# BearPond Server Administration & MCP Guide (`bearpond-http` / `bearpond-server`)
 
-`bearpond-server` hosts versioned data repositories over HTTP, a server-rendered administration and browsing Web UI, and a read-only Streamable HTTP MCP endpoint (`/mcp`) in a single FastAPI/Uvicorn process.
+`bearpond-http` hosts BearPond's versioned data repositories over HTTP, its server-rendered administration and browsing Web UI, its read-only Streamable HTTP MCP endpoint (`/mcp`), and the `bearpond-http` CLI (`serve`, `auth`) on top of `bearpond-server` (the HTTP-free domain library).
 
 ## 1. Configuration (`server.yaml`) & Environment Variables
 
@@ -41,7 +41,7 @@ Environment overrides read by `bearpond-server`:
 ## 2. Running & Health-Checking the Server
 
 ```bash
-bearpond-server serve --config-dir /path/to/config --host 127.0.0.1 --port 8000
+bearpond-http serve --config-dir /path/to/config --host 127.0.0.1 --port 8000
 ```
 
 - Database migrations (both `bearpond` and `auth` schemas) run automatically on startup.
@@ -53,9 +53,9 @@ When `auth.mode: enforced` is active:
 - **First startup:** If no users exist, startup creates a pending local `admin` account in the `administrators` role and logs a one-time `/invite/<token>` URL to stderr.
 - **CLI recovery on the server host** (when locked out or bootstrapping without UI access):
   ```bash
-  bearpond-server auth --config-dir /path/to/config first-administrator
-  bearpond-server auth --config-dir /path/to/config create-invite alice --display-name "Alice" --role writers
-  bearpond-server auth --config-dir /path/to/config reset-link alice
+  bearpond-http auth --config-dir /path/to/config first-administrator
+  bearpond-http auth --config-dir /path/to/config create-invite alice --display-name "Alice"
+  bearpond-http auth --config-dir /path/to/config reset-link alice
   ```
 - **Permissions & default roles:**
   - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create repositories, manage users/roles/rules/providers).

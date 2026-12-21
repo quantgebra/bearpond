@@ -8,18 +8,49 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from fastapi import FastAPI
 import pytest
 import sqlalchemy
 import uvicorn
 from testcontainers.community import postgres
 from sqlalchemy import orm
 
+from bearpond.http import app as http_app
 from bearpond.protocol import types
 from bearpond.server import config
 from bearpond.server import repository
 from bearpond.server import server as server_module
 from bearpond.server import transaction
-from bearpond.server.api import app as app_module
+
+REPO_NAME: str = "testrepo"
+
+
+# ======================================================================================================================
+class ServerSlot:
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def __init__(self, srv: server_module.Server) -> None:
+        self.current: server_module.Server = srv
+        self.application: FastAPI = http_app.create_app(srv)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def replace(self, srv: server_module.Server) -> None:
+        previous: server_module.Server = self.current
+        self.current = srv
+        http_app.attach_server(self.application, srv)
+        previous.close()
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def close(self) -> None:
+        self.current.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -86,7 +117,7 @@ def upload_bytes(
 
 # ----------------------------------------------------------------------------------------------------------------------
 @contextmanager
-def running_server() -> Iterator[str]:
+def running_server(srv: server_module.Server, application: FastAPI | None = None) -> Iterator[str]:
     # a real uvicorn on a loopback port, lifespan included — the sync httpx client can't ride an ASGI transport,
     # so HTTP-level tests exercise the actual stack instead of a test double
     sock: socket.socket = socket.socket()
@@ -94,23 +125,21 @@ def running_server() -> Iterator[str]:
     port: int = sock.getsockname()[1]
     sock.close()
 
-    server: uvicorn.Server = uvicorn.Server(
-        uvicorn.Config(app_module.app, host="127.0.0.1", port=port, log_level="error")
+    active_app: FastAPI = application if application is not None else http_app.create_app(srv)
+    uvicorn_server: uvicorn.Server = uvicorn.Server(
+        uvicorn.Config(active_app, host="127.0.0.1", port=port, log_level="error")
     )
-    thread: threading.Thread = threading.Thread(target=server.run, daemon=True)
+    thread: threading.Thread = threading.Thread(target=uvicorn_server.run, daemon=True)
     thread.start()
 
     try:
         deadline: float = time.monotonic() + 10
-        while not server.started and time.monotonic() < deadline:
+        while not uvicorn_server.started and time.monotonic() < deadline:
             time.sleep(0.01)
         yield f"http://127.0.0.1:{port}"
     finally:
-        server.should_exit = True
+        uvicorn_server.should_exit = True
         thread.join(timeout=5)
-
-
-REPO_NAME = "testrepo"
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -162,57 +191,63 @@ def empty_postgres_tables(database_url: str) -> None:
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)])
-def repo(
+def server_slot(
     request: pytest.FixtureRequest, repo_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[repository.Repository]:
-    # points the process-wide registry at this test's fresh repos root, with one repository created inside it —
-    # the app resolves repos per request, so reconfiguring here is enough for domain- and HTTP-level tests alike; the
-    # tests run on SQLite, which every machine has, and on PostgreSQL, which the server runs on
+) -> Iterator[ServerSlot]:
     monkeypatch.delenv("BEARPOND_TOKEN", raising=False)
     database_url: str | None = None
     if request.param == "postgres":
         database_url = request.getfixturevalue("postgres_url")
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
             database_url=database_url,
         )
     )
-    session: orm.Session = orm.Session(srv.engine, expire_on_commit=False)
-    instance: repository.Repository = srv.create_repository(session, REPO_NAME)
-    session.commit()
-    yield instance
-    session.close()
-    server_module.close()
+    slot: ServerSlot = ServerSlot(srv)
+    yield slot
+    slot.close()
     if database_url is not None:
         empty_postgres_tables(database_url)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
+def repo(server_slot: ServerSlot) -> Iterator[repository.Repository]:
+    session: orm.Session = orm.Session(server_slot.current.engine, expire_on_commit=False)
+    instance: repository.Repository = server_slot.current.create_repository(session, REPO_NAME)
+    session.commit()
+    yield instance
+    session.close()
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@pytest.fixture
 def reconfigure(
-    repo_root: Path, repo: repository.Repository
+    repo_root: Path, server_slot: ServerSlot, repo: repository.Repository
 ) -> Callable[[str | None, config.AuthSettings | None], None]:
-    # replaces the configured server with one that has the shared token and the authentication settings given, over the
-    # same storage, so that the repository the repo fixture made is still there
+    # replaces the server bound to the test's FastAPI app with one carrying the given static token and auth settings
+    # over the same underlying storage
+    database_url: str = server_slot.current.engine.url.render_as_string(hide_password=False)
+
     def replace_server(static_token: str | None, auth: config.AuthSettings | None) -> None:
-        server_module.close()
-        server_module.configure(
+        replacement: server_module.Server = server_module.Server(
             config.ServerConfig(
                 db_path=repo_root / "bearpond.sqlite",
                 object_store_root=repo_root / "objects",
-                database_url=repo.session.get_bind().url.render_as_string(hide_password=False),
+                database_url=database_url,
                 auth=auth or config.AuthSettings(),
                 static_token=static_token,
             )
         )
+        server_slot.replace(replacement)
 
     return replace_server
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def live_server(repo: repository.Repository) -> Iterator[str]:
-    with running_server() as url:
+def live_server(server_slot: ServerSlot, repo: repository.Repository) -> Iterator[str]:
+    with running_server(server_slot.current, server_slot.application) as url:
         yield url

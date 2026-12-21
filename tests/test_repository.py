@@ -140,7 +140,7 @@ def test_latest_is_none_on_fresh_repo(repo: repository.Repository) -> None:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_multiple_repos_share_one_db_but_remain_isolated(repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -156,19 +156,21 @@ def test_multiple_repos_share_one_db_but_remain_isolated(repo_root: Path, monkey
     assert first.get_current_seq() == 1
     assert second.get_current_seq() == 1
 
-    first_manifest: types.Manifest = first.get_manifest(1)
-    second_manifest: types.Manifest = second.get_manifest(1)
+    first_manifest: types.Manifest | None = first.get_manifest(1)
+    second_manifest: types.Manifest | None = second.get_manifest(1)
+    assert first_manifest is not None
+    assert second_manifest is not None
     assert [f.path for f in first_manifest.files] == ["year=2024/a.csv"]
     assert [f.path for f in second_manifest.files] == ["year=2024/b.csv"]
 
     assert srv.list_repositories(session) == ["first", "second"]
     session.close()
-    server_module.close()
+    srv.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_multiple_repos_share_one_object_store(repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    srv: server_module.Server = server_module.configure(
+    srv: server_module.Server = server_module.Server(
         config.ServerConfig(
             db_path=repo_root / "bearpond.sqlite",
             object_store_root=repo_root / "objects",
@@ -188,7 +190,7 @@ def test_multiple_repos_share_one_object_store(repo_root: Path, monkeypatch: pyt
     assert first_location.read_bytes() == shared_content
 
     session.close()
-    server_module.close()
+    srv.close()
 
 
 OTHER_PATH = "year=2024/month=02/other.parquet"
