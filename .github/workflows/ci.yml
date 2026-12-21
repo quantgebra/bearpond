@@ -29,9 +29,17 @@ jobs:
           cache: pip
           cache-dependency-path: bearpond-*/pyproject.toml
 
+      # barnowl-* packages are published to PackRat rather than public PyPI
+      - name: Configure PackRat PyPI index
+        env:
+          PACKRAT_URL: https://packrat.quantelligent.ai
+          PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+        run: |
+          python -c "import os, pathlib, sys; raw = os.environ.get('PACKRAT_API_KEY', '').strip(); key = raw.removeprefix('PACKRAT_API_KEY=').strip() if raw.startswith('PACKRAT_API_KEY=') else raw; key or sys.exit('PACKRAT_API_KEY secret is not set; configure a PackRat API key secret so pip can install barnowl-* packages.'); print(f'::add-mask::{key}'); host = os.environ['PACKRAT_URL'].strip().rstrip('/').removeprefix('https://').removeprefix('http://'); scheme = 'http' if os.environ['PACKRAT_URL'].strip().startswith('http://') else 'https'; pathlib.Path(os.environ['GITHUB_ENV']).open('a', encoding='utf-8').write(f'PIP_EXTRA_INDEX_URL={scheme}://__token__:{key}@{host}/pypi/main/simple/\n')"
+
       # the packages depend on each other, so install them together
       - name: Install packages
-        run: python -m pip install -e bearpond-protocol -e bearpond-server -e bearpond-http -e bearpond-client pytest
+        run: python -m pip install -e bearpond-protocol -e "bearpond-server[dev]" -e bearpond-http -e bearpond-client pytest
 
       - name: Run tests
         run: python -m pytest

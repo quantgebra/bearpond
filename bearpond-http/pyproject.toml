@@ -13,9 +13,9 @@ readme = "README.md"
 dependencies = [
     "bearpond-protocol",
     "bearpond-server",
-    "barnowl-auth",
-    "barnowl-rbac",
-    "barnowl-http",
+    "barnowl-auth>=0.1.0.dev0",
+    "barnowl-rbac>=0.1.0.dev0",
+    "barnowl-http>=0.1.0.dev0",
     "sqlalchemy>=2.0.45",
     "fastapi>=0.121",
     "jinja2>=3.1",
