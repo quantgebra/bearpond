@@ -80,11 +80,12 @@ def _load_auth_settings(raw_auth: dict[str, object], config_dir: Path) -> AuthSe
 
 # ----------------------------------------------------------------------------------------------------------------------
 def load_server_config(config_dir: Path, static_token: str | None = None) -> ServerConfig:
-    config_path: Path = config_dir / "server.yaml"
-    if not config_path.exists():
-        raise FileNotFoundError(f"no server.yaml found in config dir: {config_dir}")
+    if not config_dir.is_dir():
+        raise FileNotFoundError(f"config dir does not exist: {config_dir}")
 
-    loaded_yaml: object = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    # server.yaml is optional when the folder itself exists, so a fresh /data container volume works with defaults
+    config_path: Path = config_dir / "server.yaml"
+    loaded_yaml: object = yaml.safe_load(config_path.read_text(encoding="utf-8")) if config_path.is_file() else None
     raw: dict[str, object] = loaded_yaml if isinstance(loaded_yaml, dict) else {}
 
     # db_path defaults to bearpond.sqlite next to the config file; relative paths resolve against the config dir,

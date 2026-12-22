@@ -1,0 +1,38 @@
+# BearPond as a container. From the repository root:
+#
+#     DOCKER_BUILDKIT=1 docker compose -f docker/compose.yaml up --build -d
+#
+# Set BEARPOND_IMAGE=packrat.quantelligent.ai/bearpond:latest to pull the published image instead.
+# Everything BearPond stores (SQLite database when BEARPOND_DATABASE_URL is unset, and content-addressed objects) lives
+# in the data directory mounted at /data.
+name: bearpond
+
+services:
+  bearpond:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      secrets:
+        - packrat_api_key
+    image: ${BEARPOND_IMAGE:-bearpond:local}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BEARPOND_HOST_PORT:-8000}:8000"
+    environment:
+      BEARPOND_DATABASE_URL: ${BEARPOND_DATABASE_URL:-}
+      BEARPOND_AUTH_MODE: ${BEARPOND_AUTH_MODE:-}
+      BEARPOND_BASE_URL: ${BEARPOND_BASE_URL:-}
+      BEARPOND_TOKEN: ${BEARPOND_TOKEN:-}
+    volumes:
+      - ${BEARPOND_DATA_DIRECTORY:-./data}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  packrat_api_key:
+    file: ${PACKRAT_CREDENTIALS_FILE:-~/.config/packrat/credentials.env}

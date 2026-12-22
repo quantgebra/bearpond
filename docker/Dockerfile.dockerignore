@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+.idea
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.conventions
+CONVENTIONS.md
+dist
+notes
+tests
+**/__pycache__
+**/*.pyc
+**/*.egg-info

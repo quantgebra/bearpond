@@ -26,7 +26,15 @@ def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder: Path = tmp_path / "config"
     folder.mkdir()
     (folder / "server.yaml").write_text(SERVER_YAML, encoding="utf-8")
-    for env_var in [cli.CONFIG_DIR_ENV_VAR, cli.STATIC_TOKEN_ENV_VAR, cli.DATABASE_URL_ENV_VAR]:
+    for env_var in [
+        cli.CONFIG_DIR_ENV_VAR,
+        cli.STATIC_TOKEN_ENV_VAR,
+        cli.DATABASE_URL_ENV_VAR,
+        cli.AUTH_MODE_ENV_VAR,
+        cli.BASE_URL_ENV_VAR,
+        cli.HOST_ENV_VAR,
+        cli.PORT_ENV_VAR,
+    ]:
         monkeypatch.delenv(env_var, raising=False)
     return folder
 
@@ -162,3 +170,32 @@ def test_07_two_independent_servers_and_http_apps_coexist_in_one_process(tmp_pat
     finally:
         srv_a.close()
         srv_b.close()
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_08_an_empty_data_folder_and_environment_overrides_configure_a_container_without_server_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir: Path = tmp_path / "data"
+    data_dir.mkdir()
+    for env_var in [
+        cli.CONFIG_DIR_ENV_VAR,
+        cli.STATIC_TOKEN_ENV_VAR,
+        cli.DATABASE_URL_ENV_VAR,
+        cli.AUTH_MODE_ENV_VAR,
+        cli.BASE_URL_ENV_VAR,
+    ]:
+        monkeypatch.delenv(env_var, raising=False)
+    monkeypatch.setenv(cli.CONFIG_DIR_ENV_VAR, str(data_dir))
+    monkeypatch.setenv(cli.AUTH_MODE_ENV_VAR, "enforced")
+    monkeypatch.setenv(cli.BASE_URL_ENV_VAR, "https://bearpond.quantelligent.ai")
+
+    resolved: config.ServerConfig = cli.resolve_server_config(None)
+
+    assert resolved.db_path == data_dir / "bearpond.sqlite"
+    assert resolved.object_store_root == data_dir / "objects"
+    assert resolved.auth.mode == "enforced"
+    assert resolved.auth.base_url == "https://bearpond.quantelligent.ai"
+
+    with pytest.raises(FileNotFoundError):
+        config.load_server_config(tmp_path / "missing")
