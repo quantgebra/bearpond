@@ -353,3 +353,49 @@ def test_17_a_login_through_a_provider_that_did_not_work_is_explained_on_the_log
     assert made_up.status_code == 200
     assert "call us" not in made_up.text
     assert 'role="alert"' not in made_up.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_18_an_https_reverse_proxy_base_url_accepts_matching_origin_and_sets_secure_cookie(tmp_path: Path) -> None:
+    proxied_root: Path = tmp_path / "proxied"
+    proxied_root.mkdir(parents=True)
+    srv: server_module.Server = server_module.Server(
+        config.ServerConfig(
+            db_path=proxied_root / "bearpond.sqlite",
+            object_store_root=proxied_root / "objects",
+            auth=config.AuthSettings(
+                mode="enforced",
+                base_url="https://bearpond.quantelligent.ai",
+                is_base_url_configured=True,
+                secrets_dir=proxied_root / "auth-secrets",
+            ),
+        )
+    )
+    try:
+        invite_path: str = make_invite_path(srv, "admin", [])
+        with conftest.running_server(srv) as local_url:
+            with httpx.Client(base_url=local_url, timeout=30.0) as browser:
+                cross_site: httpx.Response = browser.post(
+                    invite_path,
+                    data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD},
+                    headers={
+                        "Host": "bearpond.quantelligent.ai",
+                        "X-Forwarded-Proto": "https",
+                        "Origin": "https://evil.example",
+                    },
+                )
+                accepted: httpx.Response = browser.post(
+                    invite_path,
+                    data={"password": STRONG_PASSWORD, "password_again": STRONG_PASSWORD},
+                    headers={
+                        "Host": "bearpond.quantelligent.ai",
+                        "X-Forwarded-Proto": "https",
+                        "Origin": "https://bearpond.quantelligent.ai",
+                    },
+                )
+    finally:
+        srv.close()
+
+    assert cross_site.status_code == 403
+    assert accepted.status_code == 303
+    assert "Secure" in accepted.headers["set-cookie"]

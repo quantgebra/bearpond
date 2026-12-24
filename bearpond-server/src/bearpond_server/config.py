@@ -4,6 +4,7 @@ from pathlib import Path
 import yaml
 
 AUTH_MODES: list[str] = ["none", "enforced"]
+DEFAULT_BASE_URL: str = "http://127.0.0.1:8000"
 
 
 # ======================================================================================================================
@@ -20,7 +21,9 @@ class AuthSettings:
     # "none" lets everyone in (for local use), "enforced" makes people log in
     mode: str = "none"
     # the address that people reach the server at, which invitation links and login redirects are made from
-    base_url: str = "http://127.0.0.1:8000"
+    base_url: str = DEFAULT_BASE_URL
+    # whether base_url was explicitly configured (via server.yaml or BEARPOND_BASE_URL) rather than left at default
+    is_base_url_configured: bool = False
     # how long a login lasts
     session_duration_minutes: int = 480
     # the folder that legacy file client secrets of OIDC providers are imported from; None puts it next to db_path
@@ -70,9 +73,14 @@ def _load_auth_settings(raw_auth: dict[str, object], config_dir: Path) -> AuthSe
     raw_duration: object = raw_auth.get("session_duration_minutes", 480)
     session_duration_minutes: int = int(str(raw_duration))
 
+    raw_base_url: object = raw_auth.get("base_url")
+    has_explicit_base_url: bool = raw_base_url is not None and str(raw_base_url).strip() != ""
+    resolved_base_url: str = str(raw_base_url).strip() if has_explicit_base_url else DEFAULT_BASE_URL
+
     return AuthSettings(
         mode=mode,
-        base_url=str(raw_auth.get("base_url", "http://127.0.0.1:8000")),
+        base_url=resolved_base_url,
+        is_base_url_configured=has_explicit_base_url,
         session_duration_minutes=session_duration_minutes,
         secrets_dir=_resolve_path(str(raw_auth.get("secrets_dir", "auth-secrets")), config_dir),
     )

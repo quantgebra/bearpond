@@ -92,6 +92,10 @@ class ServerAuth:
     # ------------------------------------------------------------------------------------------------------------------
     def __init__(self, server_config: config.ServerConfig, engine: sqlalchemy.Engine) -> None:
         settings: config.AuthSettings = server_config.auth
+        has_configured_origin: bool = (
+            settings.is_base_url_configured or settings.base_url != config.DEFAULT_BASE_URL
+        )
+        configured_base_url: str | None = settings.base_url if has_configured_origin else None
         initial_config: auth_config.AuthConfig = auth_config.AuthConfig(
             "enforced" if settings.mode == "enforced" else "none",
             settings.base_url,
@@ -101,6 +105,7 @@ class ServerAuth:
             True,
             ServerAuth.make_default_rules(),
             API_KEY_PREFIX,
+            configured_base_url,
         )
         self.engine: sqlalchemy.Engine = engine
         self.current_config: auth_config.CurrentAuthConfig = auth_config.CurrentAuthConfig(initial_config)

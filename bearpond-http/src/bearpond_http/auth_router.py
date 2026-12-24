@@ -424,6 +424,7 @@ class AuthRouter:
             cookie=self._get_gate(request).cookie,
             base_path=f"{self._prefix}/oidc",
             session_factory=session_factory,
+            base_url=services.config.configured_base_url,
         )
         return result
 

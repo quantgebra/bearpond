@@ -52,7 +52,7 @@ def resolve_server_config(cli_config_dir: Path | None) -> config.ServerConfig:
 
     env_base_url: str = (os.environ.get(BASE_URL_ENV_VAR) or "").strip()
     if env_base_url != "":
-        auth_settings = dataclasses.replace(auth_settings, base_url=env_base_url)
+        auth_settings = dataclasses.replace(auth_settings, base_url=env_base_url, is_base_url_configured=True)
 
     if auth_settings != server_config.auth:
         server_config = dataclasses.replace(server_config, auth=auth_settings)

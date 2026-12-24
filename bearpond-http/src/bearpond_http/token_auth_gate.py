@@ -159,6 +159,7 @@ class TokenAuthGate:
                 is_administrator=lambda request_actor: request_actor.can(services.config.catalog.admin_name),
                 public_prefixes=["/login", "/auth/", "/invite/"],
                 login_path="/login",
+                base_url=services.config.configured_base_url,
             )
         )
         result: login_session_gate.LoginSessionGate[actor.Actor] = login_session_gate.LoginSessionGate(
@@ -171,6 +172,7 @@ class TokenAuthGate:
         settings: api_key_gate.ApiKeyGateSettings[actor.Actor] = api_key_gate.ApiKeyGateSettings(
             actor_of=services.make_actor_of_api_key,
             can_enter=lambda request_actor: self._can_enter(services, request_actor),
+            base_url=services.config.configured_base_url,
         )
         result: api_key_gate.ApiKeyGate[actor.Actor] = api_key_gate.ApiKeyGate(services.api_keys, settings)
         return result

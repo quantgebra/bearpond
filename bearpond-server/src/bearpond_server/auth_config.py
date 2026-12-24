@@ -43,6 +43,7 @@ class AuthConfig:
         is_local_enabled: bool,
         rules: list[grant_rule.GrantRule],
         api_key_prefix: str = "key_",
+        configured_base_url: str | None = None,
     ) -> None:
         self.mode: Literal["none", "enforced"] = mode
         self.base_url: str = base_url
@@ -52,6 +53,7 @@ class AuthConfig:
         self.is_local_enabled: bool = is_local_enabled
         self.rules: list[grant_rule.GrantRule] = rules
         self.api_key_prefix: str = api_key_prefix
+        self.configured_base_url: str | None = configured_base_url
 
     # ------------------------------------------------------------------------------------------------------------------
     def with_settings(self, settings: StoredAuthSettings, rules: list[grant_rule.GrantRule]) -> "AuthConfig":
@@ -64,6 +66,7 @@ class AuthConfig:
             settings.is_local_enabled,
             rules,
             self.api_key_prefix,
+            self.configured_base_url,
         )
         return result
 
