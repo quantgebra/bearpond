@@ -420,6 +420,7 @@ class InMemoryOidcIdp:
     def __init__(self) -> None:
         self.key: RSAKey = RSAKey.generate_key(2048, parameters={"kid": "idp-key", "use": "sig"})
         self.transport: httpx.MockTransport = httpx.MockTransport(self._answer)
+        self.jwks_override: object | None = None
         self._issued_by_code: dict[str, dict[str, str]] = {}
         self._claims_by_code: dict[str, dict[str, object]] = {}
 
@@ -452,7 +453,10 @@ class InMemoryOidcIdp:
                 },
             )
         elif path == "/jwks":
-            response = httpx.Response(200, json=KeySet([self.key]).as_dict(private=False))
+            jwks_payload: object = (
+                self.jwks_override if self.jwks_override is not None else KeySet([self.key]).as_dict(private=False)
+            )
+            response = httpx.Response(200, json=jwks_payload)
         elif path == "/token":
             response = self._answer_token(request)
         else:
@@ -611,3 +615,64 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
     assert full_write.status_code == 200
     assert ro_read.status_code == 200
     assert ro_write.status_code == 403
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_14_an_oidc_provider_without_jwks_signing_keys_is_flagged_by_try_it_inspect_and_login(
+    admin: httpx.Client, enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    idp: InMemoryOidcIdp = InMemoryOidcIdp()
+    idp.jwks_override = {}
+    enforced_server.auth.providers = oidc_providers.OidcProviders(idp.transport)
+    alice_claims: dict[str, object] = {
+        "sub": "alice-sub-2",
+        "preferred_username": "alice",
+        "name": "Alice Quant",
+    }
+
+    added_provider: httpx.Response = post_form(
+        admin,
+        "/admin/access/providers/new",
+        "/admin/access/providers",
+        {
+            "provider_name": "idp",
+            "label": "Authentik SSO",
+            "issuer": InMemoryOidcIdp.ISSUER,
+            "client_id": InMemoryOidcIdp.CLIENT_ID,
+            "secret": InMemoryOidcIdp.CLIENT_SECRET,
+            "scopes_text": "openid profile email",
+            "groups_claim": "groups",
+            "username_claim": "preferred_username",
+            "name_claim": "name",
+            "email_claim": "email",
+            "logout": "standard",
+        },
+    )
+    assert added_provider.status_code == 303
+
+    # clicking "Try it" flags the empty {} JWKS document right on the Access page
+    try_it_empty: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/idp/check", {})
+
+    # clicking "Inspect claims" renders a clean 400 inspection failure page instead of a 500 error
+    inspect_start: httpx.Response = admin.get("/auth/oidc/idp/inspect")
+    inspect_callback: str = idp.approve(inspect_start.headers["location"], alice_claims)
+    inspect_page: httpx.Response = admin.get(f"/auth/oidc/idp/callback?{urlparse(inspect_callback).query}")
+
+    # attempting a real browser login redirects cleanly back to /login?error=failed instead of a 500 error
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as browser:
+        login_start: httpx.Response = browser.get("/auth/oidc/idp/login")
+        login_callback: str = idp.approve(login_start.headers["location"], alice_claims)
+        login_finish: httpx.Response = browser.get(f"/auth/oidc/idp/callback?{urlparse(login_callback).query}")
+
+    # once a signing key is enabled on the provider, "Try it" force-refreshes /jwks and succeeds
+    idp.jwks_override = None
+    try_it_fixed: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/idp/check", {})
+
+    assert try_it_empty.status_code == 400
+    assert "no signing keys" in try_it_empty.text
+    assert inspect_page.status_code == 400
+    assert "no signing keys" in inspect_page.text
+    assert login_finish.status_code == 303
+    assert login_finish.headers["location"].startswith("/login?error=failed")
+    assert try_it_fixed.status_code == 200
+    assert "The provider can be used." in try_it_fixed.text
