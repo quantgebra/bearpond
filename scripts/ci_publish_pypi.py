@@ -1,4 +1,5 @@
 import argparse
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -8,8 +9,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple, cast
-
-from pydantic import BaseModel, Field
 
 DEFAULT_PACKRAT_URL: str = "https://packrat.quantelligent.ai"
 
@@ -89,22 +88,35 @@ class GitHubProvenance(NamedTuple):
 
 
 # ======================================================================================================================
-class _TransactionPayload(BaseModel):
+@dataclass(frozen=True)
+class _TransactionPayload:
 
     # ==================================================================================================================
     # CLASS
     # ==================================================================================================================
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def from_raw(raw: dict[str, object]) -> "_TransactionPayload":
+        raw_upload_url: object = raw.get("uploadUrl")
+        upload_url: str | None = raw_upload_url if isinstance(raw_upload_url, str) else None
+        return _TransactionPayload(
+            id=str(raw["id"]),
+            upload_url=upload_url,
+            status=str(raw.get("status", "open")),
+        )
 
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================
     id: str
-    upload_url: str | None = Field(default=None, alias="uploadUrl")
+    upload_url: str | None = None
     status: str = "open"
 
 
 # ======================================================================================================================
-class _MetadataUpdateBody(BaseModel):
+@dataclass(frozen=True)
+class _MetadataUpdateBody:
 
     # ==================================================================================================================
     # CLASS
@@ -113,8 +125,16 @@ class _MetadataUpdateBody(BaseModel):
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================
-    githubRepo: str
-    githubCommit: str
+    github_repo: str
+    github_commit: str
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def to_json_bytes(self) -> bytes:
+        payload: dict[str, str] = {
+            "githubRepo": self.github_repo,
+            "githubCommit": self.github_commit,
+        }
+        return json.dumps(payload).encode("utf-8")
 
 
 # ======================================================================================================================
@@ -157,7 +177,7 @@ class PackRatPypiClient:
     # ------------------------------------------------------------------------------------------------------------------
     def start_transaction(self) -> PackRatTransaction:
         raw_payload: dict[str, object] = self._request_json("POST", "/transactions", None)
-        payload: _TransactionPayload = _TransactionPayload.model_validate(raw_payload)
+        payload: _TransactionPayload = _TransactionPayload.from_raw(raw_payload)
         upload_url: str = (
             payload.upload_url.rstrip("/")
             if payload.upload_url is not None and payload.upload_url != ""
@@ -168,10 +188,10 @@ class PackRatPypiClient:
     # ------------------------------------------------------------------------------------------------------------------
     def update_transaction_metadata(self, transaction_id: str, provenance: GitHubProvenance) -> None:
         body: _MetadataUpdateBody = _MetadataUpdateBody(
-            githubRepo=provenance.github_repo,
-            githubCommit=provenance.github_commit,
+            github_repo=provenance.github_repo,
+            github_commit=provenance.github_commit,
         )
-        self._request_json("PATCH", f"/transactions/{transaction_id}/metadata", body)
+        self._request_json("PATCH", f"/transactions/{transaction_id}/metadata", body.to_json_bytes())
 
     # ------------------------------------------------------------------------------------------------------------------
     def stage_distributions(self, transaction: PackRatTransaction, artifact_paths: list[Path]) -> None:
@@ -207,15 +227,13 @@ class PackRatPypiClient:
         self._request_json("POST", f"/transactions/{transaction_id}/cancel", None)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _request_json(self, method: str, path: str, body: BaseModel | None) -> dict[str, object]:
+    def _request_json(self, method: str, path: str, encoded_body: bytes | None) -> dict[str, object]:
         headers: dict[str, str] = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
         }
-        encoded_body: bytes | None = None
-        if body is not None:
+        if encoded_body is not None:
             headers["Content-Type"] = "application/json"
-            encoded_body = body.model_dump_json().encode("utf-8")
         request: urllib.request.Request = urllib.request.Request(
             f"{self.server_url}{path}",
             data=encoded_body,
