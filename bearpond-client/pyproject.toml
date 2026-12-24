@@ -12,7 +12,7 @@ license-files = ["LICENSE", "NOTICE"]
 readme = "README.md"
 dependencies = [
     "bearpond-protocol",
-    "httpx>=0.27",
+    "httpx>=0.27,<1.0",
 ]
 
 [project.urls]
