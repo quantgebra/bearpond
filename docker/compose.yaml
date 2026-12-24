@@ -2,7 +2,8 @@
 #
 #     DOCKER_BUILDKIT=1 docker compose -f docker/compose.yaml up --build -d
 #
-# Set BEARPOND_IMAGE=packrat.quantelligent.ai/bearpond:latest to pull the published image instead.
+# Set BEARPOND_IMAGE=packrat.quantelligent.ai/bearpond:latest to pull the published image instead, and set
+# BEARPOND_UID / BEARPOND_GID to run as a specific host system user's UID:GID (mapped in /tmp via libnss_wrapper).
 # Everything BearPond stores (SQLite database when BEARPOND_DATABASE_URL is unset, and content-addressed objects) lives
 # in the data directory mounted at /data.
 name: bearpond
@@ -15,6 +16,7 @@ services:
       secrets:
         - packrat_api_key
     image: ${BEARPOND_IMAGE:-bearpond:local}
+    user: "${BEARPOND_UID:+${BEARPOND_UID}:${BEARPOND_GID}}"
     restart: unless-stopped
     ports:
       - "127.0.0.1:${BEARPOND_HOST_PORT:-8000}:8000"

@@ -5,7 +5,8 @@
 #       -t bearpond:local .
 #
 # Everything BearPond stores (SQLite database when BEARPOND_DATABASE_URL is unset, content-addressed objects, and any
-# optional server.yaml) lives under /data.
+# optional server.yaml) lives under /data. The container can run as any deployment-time UID:GID via Docker `user:` /
+# `--user` without root, backed by tini and libnss_wrapper.
 
 ARG PYTHON_VERSION=3.12
 
@@ -39,21 +40,31 @@ RUN --mount=type=secret,id=packrat_api_key,required=true \
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
+# tini reaps child processes and forwards signals; libnss-wrapper lets the container run as any deployment-time UID:GID
+# while keeping Python/libpq passwd and group lookups working without root; the system `bearpond` user provides a
+# non-root default when no runtime `--user` override is supplied (no hardcoded numeric UID/GID in the image).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tini ca-certificates \
+    && apt-get install -y --no-install-recommends tini ca-certificates libnss-wrapper \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10003 bearpond \
-    && useradd --uid 10003 --gid 10003 --create-home --shell /usr/sbin/nologin bearpond \
+    && nss_so="$(echo /usr/lib/*-linux-gnu/libnss_wrapper.so)" \
+    && test -f "$nss_so" \
+    && ln -sf "$nss_so" /usr/local/lib/libnss_wrapper.so \
+    && groupadd --system bearpond \
+    && useradd --system --gid bearpond --home-dir /tmp --no-create-home --shell /usr/sbin/nologin bearpond \
     && mkdir -p /data \
     && chown bearpond:bearpond /data
 
 COPY --from=builder /opt/bearpond /opt/bearpond
+COPY docker/entrypoint.sh /opt/bearpond/entrypoint.sh
 
 ARG BUILD_VERSION=""
 ARG BUILD_COMMIT=""
 ARG BUILD_TIME=""
-RUN if [ -n "$BUILD_VERSION" ]; then \
-        /opt/bearpond/bin/python -c 'import json, os, pathlib; pathlib.Path("/opt/bearpond/build-info.json").write_text(json.dumps({"version": os.environ["BUILD_VERSION"], "commit": os.environ.get("BUILD_COMMIT") or None, "builtAt": os.environ.get("BUILD_TIME") or None}, indent=2) + "\n", encoding="utf-8")'; \
+RUN chmod 0755 /opt/bearpond/entrypoint.sh \
+    && chmod -R a+rX /opt/bearpond \
+    && if [ -n "$BUILD_VERSION" ]; then \
+        /opt/bearpond/bin/python -c 'import json, os, pathlib; pathlib.Path("/opt/bearpond/build-info.json").write_text(json.dumps({"version": os.environ["BUILD_VERSION"], "commit": os.environ.get("BUILD_COMMIT") or None, "builtAt": os.environ.get("BUILD_TIME") or None}, indent=2) + "\n", encoding="utf-8")' \
+        && chmod 0644 /opt/bearpond/build-info.json; \
     fi
 
 ENV PATH="/opt/bearpond/bin:${PATH}" \
@@ -72,5 +83,5 @@ WORKDIR /data
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["/opt/bearpond/bin/python", "-c", "import os, sys, urllib.request; port = os.environ.get('BEARPOND_PORT', '8000'); resp = urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=4); sys.exit(0 if resp.status == 200 else 1)"]
 
-ENTRYPOINT ["tini", "--"]
+ENTRYPOINT ["tini", "--", "/opt/bearpond/entrypoint.sh"]
 CMD ["/opt/bearpond/bin/bearpond-http", "serve"]
