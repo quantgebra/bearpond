@@ -291,3 +291,15 @@ def test_03_packrat_publish_stages_unpublished_packages_with_provenance_and_canc
         (call.method, call.path) for call in packrat_server.recorded_calls
     ]
     assert ("POST", "/transactions/txn-123/cancel") in failure_endpoints
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_04_upload_url_preserves_configured_https_origin_when_reverse_proxied_packrat_returns_http() -> None:
+    client: ci_publish_pypi.PackRatPypiClient = ci_publish_pypi.PackRatPypiClient(
+        "https://packrat.quantelligent.ai", "mob_test_secret"
+    )
+    resolved: str = client._resolve_upload_url(
+        "302f93a0-16c9-4332-996f-3741fb6c0a5d",
+        "http://packrat.quantelligent.ai/transactions/302f93a0-16c9-4332-996f-3741fb6c0a5d/",
+    )
+    assert resolved == "https://packrat.quantelligent.ai/transactions/302f93a0-16c9-4332-996f-3741fb6c0a5d"

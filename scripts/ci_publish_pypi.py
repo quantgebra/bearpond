@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple, cast
@@ -178,11 +179,7 @@ class PackRatPypiClient:
     def start_transaction(self) -> PackRatTransaction:
         raw_payload: dict[str, object] = self._request_json("POST", "/transactions", None)
         payload: _TransactionPayload = _TransactionPayload.from_raw(raw_payload)
-        upload_url: str = (
-            payload.upload_url.rstrip("/")
-            if payload.upload_url is not None and payload.upload_url != ""
-            else f"{self.server_url}/transactions/{payload.id}"
-        )
+        upload_url: str = self._resolve_upload_url(payload.id, payload.upload_url)
         return PackRatTransaction(transaction_id=payload.id, upload_url=upload_url, status=payload.status)
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -249,6 +246,18 @@ class PackRatPypiClient:
             detail: str = error.read().decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"PackRat {method} {path} failed with HTTP {error.code}: {detail}") from error
         return parsed
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _resolve_upload_url(self, transaction_id: str, raw_upload_url: str | None) -> str:
+        # keeps the configured server_url scheme and host when PackRat behind a TLS proxy reports an http:// uploadUrl
+        result: str = f"{self.server_url}/transactions/{transaction_id}"
+        if raw_upload_url is not None and raw_upload_url.strip() != "":
+            parsed_upload: urllib.parse.SplitResult = urllib.parse.urlsplit(raw_upload_url.strip())
+            upload_path: str = parsed_upload.path.rstrip("/")
+            if upload_path != "":
+                parsed_server: urllib.parse.SplitResult = urllib.parse.urlsplit(self.server_url)
+                result = f"{parsed_server.scheme}://{parsed_server.netloc}{upload_path}"
+        return result
 
 
 # ----------------------------------------------------------------------------------------------------------------------
