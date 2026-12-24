@@ -20,3 +20,14 @@ def get_commit_history(
 ) -> types.CommitHistoryPage:
     # the repo's commit history, newest first, keyset-paginated by seq (before_seq = a previous page's next_cursor)
     return commit_record.CommitRecord.get_commit_page(repo.session, repo.name, limit, before_seq)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@router.get("/commit-summaries")
+def get_commit_summaries(
+    repo_name: str,
+    limit: int = 20,
+    before_seq: int | None = None,
+    repo: repository.Repository = Depends(dependencies.get_repository),
+) -> types.CommitSummaryHistoryPage:
+    return commit_record.CommitRecord.get_commit_summary_page(repo.session, repo.name, limit, before_seq)

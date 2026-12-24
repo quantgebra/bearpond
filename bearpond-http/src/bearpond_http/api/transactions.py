@@ -42,8 +42,18 @@ async def upload_file(
     request: Request,
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> types.FileMetadata:
-    txn: transaction.Transaction = _require_open_transaction(repo, txn_uuid)
-    return await repo.upload_file(txn, rel_path, request.stream())
+    return await repo.upload_file_by_txn_uuid(txn_uuid, rel_path, request.stream())
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@router.post("/{txn_uuid}/files-batch")
+async def upload_files_batch(
+    repo_name: str,
+    txn_uuid: types.TxnUuid,
+    request: Request,
+    repo: repository.Repository = Depends(dependencies.get_repository),
+) -> list[types.FileMetadata]:
+    return await repo.upload_files_batch_by_txn_uuid(txn_uuid, request.stream())
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -53,19 +63,18 @@ def get_transaction_status(
     txn_uuid: types.TxnUuid,
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> types.TransactionStatus:
-    txn: transaction.Transaction | None = repo.get_transaction(txn_uuid)
+    open_created_at: str | None = repo.get_open_transaction_created_at(txn_uuid)
     result: types.TransactionStatus
-    if txn is not None:
-        result = types.TransactionStatus(txn_uuid=txn.txn_uuid, status="open", seq=None, created_at=txn.created_at)
+    if open_created_at is not None:
+        result = types.TransactionStatus(txn_uuid=txn_uuid, status="open", seq=None, created_at=open_created_at)
     else:
-        # no transaction state in the store — the transaction either never existed (or was aborted), or already
-        # committed; the commit record tells the two apart
-        record: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_txn_uuid(
+        # no open transaction — check scalar commit summary without deserializing multi-MB file lists
+        summary: types.CommitSummary | None = commit_record.CommitRecord.get_commit_summary_by_txn_uuid(
             repo.session, repo.name, txn_uuid
         )
-        if record is not None:
+        if summary is not None:
             result = types.TransactionStatus(
-                txn_uuid=record.txn_uuid, status="committed", seq=record.seq, created_at=record.created_at
+                txn_uuid=txn_uuid, status="committed", seq=summary.seq, created_at=summary.created_at
             )
         else:
             raise transaction.TransactionNotFoundError(f"unknown transaction: {txn_uuid}")
@@ -103,9 +112,7 @@ def abort_transaction(
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> None:
     # abort is idempotent: retrying an abort, or aborting an already-committed or unknown id, has nothing left to clean up
-    txn: transaction.Transaction | None = repo.get_transaction(txn_uuid)
-    if txn is not None:
-        repo.abort(txn)
+    repo.abort_by_txn_uuid(txn_uuid)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -116,12 +123,3 @@ def revert(
     repo: repository.Repository = Depends(dependencies.get_repository),
 ) -> types.CommitResponse:
     return repo.revert(request.target_seq, user=request.user, reason=request.reason)
-
-
-# ----------------------------------------------------------------------------------------------------------------------
-def _require_open_transaction(repo: repository.Repository, txn_uuid: types.TxnUuid) -> transaction.Transaction:
-    # upload cannot do anything without an open transaction, so an unknown id is a 404 here
-    result: transaction.Transaction | None = repo.get_transaction(txn_uuid)
-    if result is None:
-        raise transaction.TransactionNotFoundError(f"unknown transaction: {txn_uuid}")
-    return result

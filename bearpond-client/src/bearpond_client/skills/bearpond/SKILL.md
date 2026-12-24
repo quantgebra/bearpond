@@ -16,8 +16,8 @@ BearPond is a transactional, content-addressed file ledger ("pull-then-query loc
 
 1. **Inspect before pulling.** Data repositories can be tens or hundreds of gigabytes. Always run `bearpond repo-info` and `bearpond ls` (or `bearpond pull --dry-run`) to check file counts, byte size, and partition directories before cloning or pulling a full mirror.
 2. **Prefer filtered views (`--query`) for large lakes.** Use Hive-style path segments (`--query year=2026 month=12`) so the workspace only downloads the partitions needed for the task.
-3. **Coarse files, never fine ones.** BearPond versions whole files. When writing data, group rows into coarse columnar files (e.g. `date=2026-12-15/equities.parquet` holding all symbols for that day) rather than thousands of tiny per-symbol files.
-4. **Never touch `.bearpond/` directly.** Workspace state (`.bearpond/config.json`, `manifest.json`, `staged.json`, `query.json`, `pulled.json`) is managed exclusively by `bearpond` commands. Exclude `.bearpond` if scanning all files in a workspace directory.
+3. **Handles both coarse and small-file trees.** BearPond automatically batches and packs small files (`< 1 MiB`) into compressed commit packfiles while streaming large files (`>= 1 MiB`) directly, and caches `(mtime_ns, size)` locally in `.bearpond/workspace.sqlite`. Prefer coarse columnar files (`date=2026-12-15/equities.parquet`) for analytical tables when you control the schema, while multi-thousand-file JSON/CSV trees work out of the box.
+4. **Never touch `.bearpond/` directly.** Workspace state (`.bearpond/workspace.sqlite`) is managed exclusively by `bearpond` commands and stores only current workspace state (never history). Exclude `.bearpond` if scanning all files in a workspace directory.
 5. **No-op commits are rejected.** BearPond rejects empty transactions and identical-content updates; check `bearpond status` before running `bearpond commit`.
 
 ## Authentication
@@ -57,7 +57,7 @@ Inside an existing cloned workspace, omit the URL (`bearpond repo-info`, `bearpo
 
 ## 2. Cloning & Pulling Data
 
-`bearpond clone` is the only way a local workspace is created; afterward the workspace remembers its remote in `.bearpond/config.json`.
+`bearpond clone` is the only way a local workspace is created; afterward the workspace remembers its remote in `.bearpond/workspace.sqlite`.
 
 ```bash
 # Clone only specific partitions (AND within one --query, OR across repeated --query flags)

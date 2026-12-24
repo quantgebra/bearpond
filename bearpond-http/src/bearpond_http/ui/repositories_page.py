@@ -18,6 +18,7 @@ from . import page_resource
 _FILES_PER_PAGE: int = 200
 _COMMITS_PER_PAGE: int = 50
 _RECENT_COMMIT_COUNT: int = 8
+_MAX_COMMIT_DETAIL_ROWS: int = 500
 _SHORT_HASH_LENGTH: int = 12
 
 
@@ -209,6 +210,9 @@ class CommitModel(BaseModel):
     added: list[FileRow]
     removed: list[FileRow]
     updated: list[UpdatedFileRow]
+    added_count: int
+    removed_count: int
+    updated_count: int
 
 
 # ======================================================================================================================
@@ -225,16 +229,16 @@ class RepositoriesPage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
-    def make_commit_row(repo_name: str, commit: types.CommitRecord) -> CommitRow:
+    def make_commit_row(repo_name: str, commit: types.CommitSummary) -> CommitRow:
         return CommitRow(
             seq=commit.seq,
             href=f"{RepositoriesPage.make_repository_href(repo_name)}/commits/{commit.seq}",
             committed_at=commit.committed_at,
             user=commit.user,
             reason=commit.reason,
-            added_count=len(commit.added),
-            removed_count=len(commit.removed),
-            updated_count=len(commit.updated),
+            added_count=commit.files_added_count,
+            removed_count=commit.files_removed_count,
+            updated_count=commit.files_updated_count,
             short_commit_hash=commit.commit_hash[:_SHORT_HASH_LENGTH],
         )
 
@@ -362,7 +366,7 @@ class RepositoriesPage(page_resource.PageResource):
             next_page_href = f"{repository_href}?path={quote_path(directory_path)}&cursor={next_cursor}"
 
         # the latest commits, and the version that the repository is at
-        commit_page: types.CommitHistoryPage = commit_record.CommitRecord.get_commit_page(
+        commit_page: types.CommitSummaryHistoryPage = commit_record.CommitRecord.get_commit_summary_page(
             session, repo_name, _RECENT_COMMIT_COUNT
         )
         recent_commits: list[CommitRow] = []
@@ -403,7 +407,7 @@ class RepositoriesPage(page_resource.PageResource):
     ) -> Response:
         # the history of a repository, newest first, a page at a time
         found: token_auth_gate.RequestAuth = self._require_repository_reader(request, services, session, repo_name)
-        commit_page: types.CommitHistoryPage = commit_record.CommitRecord.get_commit_page(
+        commit_page: types.CommitSummaryHistoryPage = commit_record.CommitRecord.get_commit_summary_page(
             session, repo_name, _COMMITS_PER_PAGE, before_seq
         )
         commits: list[CommitRow] = []
@@ -447,17 +451,17 @@ class RepositoriesPage(page_resource.PageResource):
         if commit is None:
             raise page_resource.PageRefusedError(404, f"There is no commit {seq} in {repo_name}.")
 
-        # what the commit added, removed and changed
+        # what the commit added, removed and changed, capped so massive bootstrap commits stay fast in the browser
         added: list[FileRow] = []
-        for file in commit.added:
+        for file in commit.added[:_MAX_COMMIT_DETAIL_ROWS]:
             added_row: FileRow = RepositoriesPage.make_file_row(repo_name, file, "")
             added.append(added_row)
         removed: list[FileRow] = []
-        for file in commit.removed:
+        for file in commit.removed[:_MAX_COMMIT_DETAIL_ROWS]:
             removed_row: FileRow = RepositoriesPage.make_file_row(repo_name, file, "")
             removed.append(removed_row)
         updated: list[UpdatedFileRow] = []
-        for updated_file in commit.updated:
+        for updated_file in commit.updated[:_MAX_COMMIT_DETAIL_ROWS]:
             updated_row: UpdatedFileRow = UpdatedFileRow(
                 path=updated_file.path,
                 old_short_sha256=updated_file.old_sha256[:_SHORT_HASH_LENGTH],
@@ -481,6 +485,9 @@ class RepositoriesPage(page_resource.PageResource):
             added=added,
             removed=removed,
             updated=updated,
+            added_count=len(commit.added),
+            removed_count=len(commit.removed),
+            updated_count=len(commit.updated),
         )
         crumbs: list[page_renderer.Crumb] = [
             page_renderer.Crumb(label="Repositories", href="/repositories"),
@@ -500,9 +507,9 @@ class RepositoriesPage(page_resource.PageResource):
         totals: object_record.LiveStorageTotals = object_record.ObjectRecord.get_live_storage_totals(
             session, repo_name
         )
-        head_commit: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_seq(
-            session, repo_name, seq
-        )
+        head_commit: types.CommitSummary | None = None
+        if seq > 0:
+            head_commit = commit_record.CommitRecord.get_commit_summary_by_seq(session, repo_name, seq)
         return RepositoryRow(
             name=repo_name,
             href=RepositoriesPage.make_repository_href(repo_name),

@@ -9,6 +9,7 @@ from bearpond_protocol import types
 from bearpond_client import bearpond_client
 from bearpond_client import server_client
 from bearpond_client import cli
+from bearpond_client import workspace_store
 from bearpond_server import commit_record
 from bearpond_server import repository
 
@@ -19,22 +20,21 @@ OTHER_CONTENT = b"other parquet bytes"
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def write_workspace_manifest_file(workdir: Path, manifest: dict) -> None:
-    # a .bearpond/manifest.json holding the given manifest dump
-    state_dir: Path = workdir / bearpond_client.STATE_DIR_NAME
-    state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / bearpond_client.MANIFEST_NAME).write_text(json.dumps(manifest))
-
-
-# ----------------------------------------------------------------------------------------------------------------------
 def write_workspace_manifest(workdir: Path, seq: int, files: dict[str, list]) -> None:
-    # a .bearpond/manifest.json in the current format: the verbatim manifest dump
-    manifest: dict = {
-        "seq": seq,
-        "created_at": None,
-        "files": [{"path": p, "sha256": v[0], "size": v[1]} for p, v in files.items()],
-    }
-    write_workspace_manifest_file(workdir, manifest)
+    # seed tracked file state at seq in .bearpond/workspace.sqlite
+    metadata_list: list[types.FileMetadata] = []
+    for rel_path, entry in files.items():
+        metadata_list.append(
+            types.FileMetadata(path=rel_path, sha256=types.Sha256(str(entry[0])), size=int(entry[1]))
+        )
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(workdir)
+    store.replace_tracked_snapshot(
+        seq=seq,
+        created_at=None,
+        files=metadata_list,
+        pulled_paths=set(files.keys()),
+        stat_by_path={},
+    )
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -96,7 +96,7 @@ def test_cmd_commit_end_to_end(workdir: Path, live_server: str, repo: repository
     cli.cmd_commit(argparse.Namespace(token=None, message="first commit"))
 
     # the staging area is cleared, the lake has the files, and the commit message is on the record
-    assert not (workdir / bearpond_client.STATE_DIR_NAME / bearpond_client.STAGED_NAME).exists()
+    assert not bearpond_client.BearpondClient(workdir).has_staged_changes()
 
     manifest: types.Manifest | None = conftest.current_manifest(repo)
     assert manifest is not None
@@ -116,7 +116,7 @@ def test_cmd_commit_refuses_drifted_files(workdir: Path, live_server: str, repo:
         cli.cmd_commit(argparse.Namespace(token=None, message=None))
 
     # the staging area survives so the user can re-stage and retry, and nothing reached the server
-    assert (workdir / bearpond_client.STATE_DIR_NAME / bearpond_client.STAGED_NAME).exists()
+    assert bearpond_client.BearpondClient(workdir).has_staged_changes()
     assert conftest.current_manifest(repo) is None
 
 
@@ -225,8 +225,10 @@ def test_rm_commit_removes_from_lake_and_workspace(workdir: Path, live_server: s
 # ----------------------------------------------------------------------------------------------------------------------
 def test_mutating_operations_refuse_a_workspace_with_interrupted_sync(workdir: Path) -> None:
     # a dirty workspace (interrupted pull pending) only supports pull and status — add/rm/commit must refuse
-    (workdir / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).parent.mkdir(exist_ok=True)
-    (workdir / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).write_text(json.dumps({HIVE_PATH: [conftest.sha256_hex(CONTENT), len(CONTENT)]}))
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(workdir)
+    store.record_pending_downloads(
+        [types.FileMetadata(path=HIVE_PATH, sha256=conftest.sha256_hex(CONTENT), size=len(CONTENT))]
+    )
 
     workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(workdir)
     with pytest.raises(server_client.BearpondError, match="interrupted pull"):

@@ -1,5 +1,4 @@
 import argparse
-import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -11,6 +10,8 @@ from bearpond_protocol import types
 from bearpond_client import bearpond_client
 from bearpond_client import cli
 from bearpond_client import server_client
+from bearpond_client import workspace_store
+from bearpond_server import packed_object_record
 from bearpond_server import repository
 
 PATH_A = "year=2024/month=01/a.parquet"
@@ -111,13 +112,22 @@ def test_second_sync_refetches_nothing(
     workspace.pull(client)
 
     downloads: list[str] = []
-    original: Callable[[str, Path], str] = client.download_file
+    original_single: Callable[..., types.Sha256] = client.download_file
+    original_batch: Callable[..., Iterator[types.FileMetadata]] = client.download_files_batch
 
-    def counting_download(rel_path: str, dest_path: Path) -> str:
+    def counting_download(rel_path: str, dest_path: Path, seq: int | None = None) -> types.Sha256:
         downloads.append(rel_path)
-        return original(rel_path, dest_path)
+        return original_single(rel_path, dest_path, seq=seq)
+
+    def counting_batch(
+        expected_files: list[types.FileMetadata], workdir: Path, seq: int | None = None
+    ) -> Iterator[types.FileMetadata]:
+        for expected in expected_files:
+            downloads.append(expected.path)
+        return original_batch(expected_files, workdir, seq=seq)
 
     monkeypatch.setattr(client, "download_file", counting_download)
+    monkeypatch.setattr(client, "download_files_batch", counting_batch)
     workspace.pull(client)
     assert downloads == []
 
@@ -158,8 +168,15 @@ def test_pull_fails_on_checksum_mismatch(
 ) -> None:
     commit_source_dir(client, source_dir)
 
-    # the object on the server no longer matches what the manifest says it should be
-    conftest.object_path(repo, CONTENT_A).write_bytes(b"corrupted after the fct")
+    # corrupt the packed slice on the server so it no longer matches what the manifest says it should be
+    packed_slice: packed_object_record.PackedSlice | None = packed_object_record.PackedObjectRecord.get_by_sha256(
+        repo.session, conftest.sha256_hex(CONTENT_A)
+    )
+    assert packed_slice is not None
+    pack_path: Path = repo.object_store.get_pack_location(packed_slice.pack_id)
+    with pack_path.open("r+b") as pack_handle:
+        pack_handle.seek(packed_slice.offset)
+        pack_handle.write(b"X" * packed_slice.stored_size)
 
     workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(tmp_path / "mirror")
     with pytest.raises(server_client.BearpondError, match="checksum mismatch"):
@@ -197,8 +214,9 @@ def test_clone_creates_a_bound_workspace_with_files(
     assert (target / PATH_B).read_bytes() == CONTENT_B
     manifest: types.Manifest | None = workspace._tracked_manifest()
     assert manifest is not None and manifest.seq == 1
-    config: dict = json.loads((target / ".bearpond" / "config.json").read_text())
-    assert config == {"server": live_server, "repo": conftest.REPO_NAME}
+    assert (target / bearpond_client.STATE_DIR_NAME / bearpond_client.WORKSPACE_DB_NAME).is_file()
+    assert workspace.get_server_url() == live_server
+    assert workspace.get_repo_name() == conftest.REPO_NAME
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -295,12 +313,13 @@ def test_get_commit_history_and_cli_log(
 def test_pull_stores_the_pristine_manifest(client: server_client.ServerClient, source_dir: Path, tmp_path: Path) -> None:
     commit_source_dir(client, source_dir)
     target: Path = tmp_path / "mirror"
-    bearpond_client.BearpondClient(target).pull(client)
+    workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(target)
+    workspace.pull(client)
 
-    # the manifest file holds exactly what the server served — field-for-field, not a re-derivation
-    raw: dict = json.loads((target / bearpond_client.STATE_DIR_NAME / bearpond_client.MANIFEST_NAME).read_text())
-    assert raw == client.get_manifest().model_dump()
-    assert not (target / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).exists()
+    # workspace.sqlite holds the exact manifest state served by the server, with zero pending downloads left behind
+    assert workspace._tracked_manifest() == client.get_manifest()
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(target)
+    assert store.count_pending_downloads() == 0
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -309,10 +328,11 @@ def test_commit_stores_the_pristine_manifest(client: server_client.ServerClient,
     workspace.add([source_dir / PATH_A, source_dir / PATH_B])
     result: types.CommitResponse = workspace.commit(client, message="initial")
 
-    raw: dict = json.loads((source_dir / bearpond_client.STATE_DIR_NAME / bearpond_client.MANIFEST_NAME).read_text())
-    assert raw["seq"] == result.seq == 1
-    assert not (source_dir / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).exists()
-    assert workspace._tracked_manifest().seq == 1
+    tracked: types.Manifest | None = workspace._tracked_manifest()
+    assert tracked is not None
+    assert tracked.seq == result.seq == 1
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(source_dir)
+    assert store.count_pending_downloads() == 0
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -325,39 +345,53 @@ def test_pull_resumes_from_pending_after_interruption(
     commit_source_dir(client, source_dir)
     target: Path = tmp_path / "mirror"
     workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(target)
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(target)
 
-    # a pull that dies after the first download: the completed file is recorded in the pending overlay
-    original: Callable[[str, Path], str] = client.download_file
-    calls: list[str] = []
+    # a pull that dies mid-batch after the first file: the completed file is flushed to pending_downloads
+    original_batch: Callable[..., Iterator[types.FileMetadata]] = client.download_files_batch
+    requested_batches: list[list[str]] = []
 
-    def fail_after_first(rel_path: str, dest_path: Path) -> str:
-        if calls:
-            raise server_client.BearpondError("boom")
-        calls.append(rel_path)
-        return original(rel_path, dest_path)
+    def fail_after_first(
+        expected_files: list[types.FileMetadata], workdir: Path, seq: int | None = None
+    ) -> Iterator[types.FileMetadata]:
+        requested_paths: list[str] = []
+        for expected in expected_files:
+            requested_paths.append(expected.path)
+        requested_batches.append(requested_paths)
+        yielded_count: int = 0
+        for fetched in original_batch(expected_files, workdir, seq=seq):
+            if yielded_count >= 1:
+                raise server_client.BearpondError("boom")
+            yielded_count += 1
+            yield fetched
 
-    monkeypatch.setattr(client, "download_file", fail_after_first)
+    monkeypatch.setattr(client, "download_files_batch", fail_after_first)
     with pytest.raises(server_client.BearpondError, match="boom"):
         workspace.pull(client)
 
-    # no manifest yet; the pending file marks the interrupted pull and records the completed download
-    assert not (target / bearpond_client.STATE_DIR_NAME / bearpond_client.MANIFEST_NAME).exists()
-    pending: dict = json.loads((target / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).read_text())
+    # no manifest adopted yet; pending_downloads marks the interrupted pull and records the completed download
+    assert workspace._tracked_manifest() is None
+    pending: dict[str, types.FileMetadata] = store.read_pending_downloads()
     assert list(pending) == [PATH_A]
 
-    # the retry downloads only what the overlay doesn't already cover, then adopts the full manifest
-    def recording(rel_path: str, dest_path: Path) -> str:
-        calls.append(rel_path)
-        return original(rel_path, dest_path)
+    # the retry downloads only what pending_downloads doesn't already cover, then adopts the full manifest
+    def recording_batch(
+        expected_files: list[types.FileMetadata], workdir: Path, seq: int | None = None
+    ) -> Iterator[types.FileMetadata]:
+        requested_paths: list[str] = []
+        for expected in expected_files:
+            requested_paths.append(expected.path)
+        requested_batches.append(requested_paths)
+        yield from original_batch(expected_files, workdir, seq=seq)
 
-    monkeypatch.setattr(client, "download_file", recording)
-    calls.clear()
+    monkeypatch.setattr(client, "download_files_batch", recording_batch)
+    requested_batches.clear()
     workspace.pull(client)
 
-    assert calls == [PATH_B]
-    final: dict = json.loads((target / bearpond_client.STATE_DIR_NAME / bearpond_client.MANIFEST_NAME).read_text())
-    assert final["seq"] == 1
-    assert not (target / bearpond_client.STATE_DIR_NAME / bearpond_client.PENDING_NAME).exists()
+    assert requested_batches == [[PATH_B]]
+    final_manifest: types.Manifest | None = workspace._tracked_manifest()
+    assert final_manifest is not None and final_manifest.seq == 1
+    assert store.count_pending_downloads() == 0
     assert (target / PATH_B).read_bytes() == CONTENT_B
 
 
@@ -420,20 +454,23 @@ def test_pull_to_specific_seq_refuses_with_pending_pull(
     target: Path = tmp_path / "mirror"
     workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient(target)
 
-    original: Callable[[str, Path], str] = client.download_file
-    calls: list[str] = []
+    original_batch: Callable[..., Iterator[types.FileMetadata]] = client.download_files_batch
 
-    def fail_after_first(rel_path: str, dest_path: Path) -> str:
-        if calls:
-            raise server_client.BearpondError("boom")
-        calls.append(rel_path)
-        return original(rel_path, dest_path)
+    def fail_after_first(
+        expected_files: list[types.FileMetadata], workdir: Path, seq: int | None = None
+    ) -> Iterator[types.FileMetadata]:
+        yielded_count: int = 0
+        for fetched in original_batch(expected_files, workdir, seq=seq):
+            if yielded_count >= 1:
+                raise server_client.BearpondError("boom")
+            yielded_count += 1
+            yield fetched
 
-    monkeypatch.setattr(client, "download_file", fail_after_first)
+    monkeypatch.setattr(client, "download_files_batch", fail_after_first)
     with pytest.raises(server_client.BearpondError, match="boom"):
         workspace.pull(client)
 
-    monkeypatch.setattr(client, "download_file", original)
+    monkeypatch.setattr(client, "download_files_batch", original_batch)
     with pytest.raises(server_client.BearpondError, match="interrupted pull"):
         workspace.pull(client, seq=1)
 
@@ -781,7 +818,7 @@ def test_commit_preserves_original_error_when_rollback_abort_also_fails(source_d
             response = httpx.Response(
                 200, json={"protocol_version": types.PROTOCOL_VERSION, "server_version": "0.1.0"}
             )
-        elif request.method == "POST":
+        elif request.method == "POST" and request.url.path.endswith("/transactions"):
             response = httpx.Response(
                 200,
                 json={
@@ -791,7 +828,7 @@ def test_commit_preserves_original_error_when_rollback_abort_also_fails(source_d
                     "updated_files": [],
                 },
             )
-        elif request.method == "PUT":
+        elif "/files" in request.url.path:
             response = httpx.Response(500, json={"detail": "primary upload failure"})
         elif request.method == "DELETE":
             raise httpx.ConnectError("secondary abort transport failure", request=request)
@@ -805,4 +842,4 @@ def test_commit_preserves_original_error_when_rollback_abort_also_fails(source_d
             workspace.commit(failing_server, message="should surface primary upload error")
 
     assert f"DELETE /repos/{conftest.REPO_NAME}/transactions/txn-rollback-test" in seen_requests
-    assert (source_dir / bearpond_client.STATE_DIR_NAME / bearpond_client.STAGED_NAME).exists()
+    assert workspace.has_staged_changes()

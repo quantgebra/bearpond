@@ -278,6 +278,34 @@ class GetCommitArgs(BaseModel):
     # ==================================================================================================================
     repo_name: str
     seq: int
+    max_files: int = 500
+
+
+# ======================================================================================================================
+class McpCommitDetail(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    commit_hash: str
+    parent_commit_hash: str | None
+    txn_uuid: types.TxnUuid
+    seq: int
+    committed_at: str
+    created_at: str | None = None
+    added: list[types.FileMetadata]
+    removed: list[types.FileMetadata]
+    updated: list[types.UpdatedFileMetadata]
+    files_added_count: int
+    files_removed_count: int
+    files_updated_count: int
+    files_truncated: bool = False
+    user: str | None
+    reason: str | None
 
 
 TOOL_DEFINITIONS: list[McpToolDefinition] = [
@@ -376,6 +404,13 @@ TOOL_DEFINITIONS: list[McpToolDefinition] = [
             "properties": {
                 "repo_name": {"type": "string", "description": "Name of the repository"},
                 "seq": {"type": "integer", "minimum": 1, "description": "Manifest version (seq) of the commit"},
+                "max_files": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5000,
+                    "default": 500,
+                    "description": "Maximum number of file entries returned per added/removed/updated list",
+                },
             },
             "required": ["repo_name", "seq"],
             "additionalProperties": False,
@@ -697,13 +732,10 @@ def _tool_list_commits(
     if args.limit < 1 or args.limit > 100:
         raise McpToolError("limit must be between 1 and 100")
     repo: repository.Repository = _require_readable_repository(args.repo_name, request_auth, session, server)
-    page: types.CommitHistoryPage = commit_record.CommitRecord.get_commit_page(
+    page: types.CommitSummaryHistoryPage = commit_record.CommitRecord.get_commit_summary_page(
         repo.session, repo.name, args.limit, args.before_seq
     )
-    summaries: list[types.CommitSummary] = []
-    for commit in page.records:
-        summaries.append(commit_record.CommitRecord.make_commit_summary(commit))
-    return CommitSummaryPage(repo_name=repo.name, commits=summaries, next_cursor=page.next_cursor)
+    return CommitSummaryPage(repo_name=repo.name, commits=page.records, next_cursor=page.next_cursor)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -712,16 +744,39 @@ def _tool_get_commit(
     request_auth: token_auth_gate.RequestAuth,
     session: orm.Session,
     server: server_module.Server,
-) -> types.CommitRecord:
+) -> McpCommitDetail:
     if args.seq < 1:
         raise McpToolError("seq must be >= 1")
+    if args.max_files < 1 or args.max_files > 5000:
+        raise McpToolError("max_files must be between 1 and 5000")
     repo: repository.Repository = _require_readable_repository(args.repo_name, request_auth, session, server)
     commit: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_seq(
         repo.session, repo.name, args.seq
     )
     if commit is None:
         raise McpToolError(f"no commit at seq {args.seq} in {repo.name}")
-    return commit
+    is_truncated: bool = (
+        len(commit.added) > args.max_files
+        or len(commit.removed) > args.max_files
+        or len(commit.updated) > args.max_files
+    )
+    return McpCommitDetail(
+        commit_hash=commit.commit_hash,
+        parent_commit_hash=commit.parent_commit_hash,
+        txn_uuid=commit.txn_uuid,
+        seq=commit.seq,
+        committed_at=commit.committed_at,
+        created_at=commit.created_at,
+        added=commit.added[: args.max_files],
+        removed=commit.removed[: args.max_files],
+        updated=commit.updated[: args.max_files],
+        files_added_count=len(commit.added),
+        files_removed_count=len(commit.removed),
+        files_updated_count=len(commit.updated),
+        files_truncated=is_truncated,
+        user=commit.user,
+        reason=commit.reason,
+    )
 
 
 # ----------------------------------------------------------------------------------------------------------------------

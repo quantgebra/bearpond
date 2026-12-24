@@ -6,6 +6,7 @@ from bearpond_protocol import types
 from . import base
 from . import repo_record
 from . import transaction
+from . import transaction_declared_file_record
 from . import transaction_uploaded_file_record
 
 _FILE_LIST_ADAPTER: TypeAdapter[list[types.FileMetadata]] = TypeAdapter(list[types.FileMetadata])
@@ -44,6 +45,14 @@ class TransactionRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def get_created_at_by_txn_uuid(session: orm.Session, repo_name: str, txn_uuid: str) -> str | None:
+        statement: sqlalchemy.Select = sqlalchemy.select(TransactionRecord.created_at).where(
+            TransactionRecord.repo_name == repo_name, TransactionRecord.txn_uuid == txn_uuid
+        )
+        return session.scalars(statement).first()
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def add_transaction(session: orm.Session, repo_name: str, txn: transaction.Transaction) -> None:
         session.add(
             TransactionRecord(
@@ -58,12 +67,30 @@ class TransactionRecord(base.Base):
             )
         )
         session.flush()
+        declared_uploads: list[types.FileMetadata] = list(txn.added)
+        for updated_file in txn.updated:
+            declared_uploads.append(
+                types.FileMetadata(
+                    path=updated_file.path,
+                    sha256=updated_file.new_sha256,
+                    size=updated_file.new_size,
+                )
+            )
+        if declared_uploads:
+            transaction_declared_file_record.TransactionDeclaredFileRecord.record_files(
+                session, repo_name, txn.txn_uuid, declared_uploads
+            )
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def delete_by_txn_uuid(session: orm.Session, repo_name: str, txn_uuid: str) -> None:
-        # the files uploaded against the transaction go first, since they refer to it
-        transaction_uploaded_file_record.TransactionUploadedFileRecord.delete_by_txn_uuid(session, repo_name, txn_uuid)
+        # child rows referring to the transaction go first
+        transaction_declared_file_record.TransactionDeclaredFileRecord.delete_by_txn_uuid(
+            session, repo_name, txn_uuid
+        )
+        transaction_uploaded_file_record.TransactionUploadedFileRecord.delete_by_txn_uuid(
+            session, repo_name, txn_uuid
+        )
         session.execute(
             sqlalchemy.delete(TransactionRecord).where(
                 TransactionRecord.repo_name == repo_name, TransactionRecord.txn_uuid == txn_uuid

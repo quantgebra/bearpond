@@ -84,12 +84,9 @@ class Server:
         totals: object_record.LiveStorageTotals = object_record.ObjectRecord.get_live_storage_totals(
             repo.session, repo.name
         )
-        head_commit: types.CommitRecord | None = None
-        if seq > 0:
-            head_commit = commit_record.CommitRecord.get_commit_by_seq(repo.session, repo.name, seq)
         latest_commit: types.CommitSummary | None = None
-        if head_commit is not None:
-            latest_commit = commit_record.CommitRecord.make_commit_summary(head_commit)
+        if seq > 0:
+            latest_commit = commit_record.CommitRecord.get_commit_summary_by_seq(repo.session, repo.name, seq)
         result: types.RepositorySummary = types.RepositorySummary(
             name=repo.name,
             seq=seq,

@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from collections.abc import Iterator
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import FileResponse, StreamingResponse
 from starlette.status import HTTP_404_NOT_FOUND
 
 from bearpond_protocol import types
@@ -13,21 +15,41 @@ router: APIRouter = APIRouter(
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+@router.post("/files-batch")
+def download_files_batch(
+    repo_name: str,
+    batch_request: types.BatchDownloadRequest,
+    repo: repository.Repository = Depends(dependencies.get_repository),
+) -> StreamingResponse:
+    stream_iter: Iterator[bytes] = repo.prepare_batch_download(batch_request.paths, batch_request.seq)
+    return StreamingResponse(stream_iter, media_type="application/octet-stream")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 @router.get("/files/{rel_path:path}", response_model=None)
 def get_file(
     repo_name: str,
     rel_path: str,
+    seq: int | None = None,
     limit: int = 1000,
     cursor: str | None = None,
     repo: repository.Repository = Depends(dependencies.get_repository),
-) -> types.DirectoryListing | FileResponse:
-    # doubles as a raw file download (what the client's sync/download_file use) and an S3-style prefix+delimiter
-    # directory listing (Contents + CommonPrefixes, files paginated via limit/cursor) for browsing and debugging
-    result: types.DirectoryListing | FileResponse
-    current: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(repo.session, repo.name, rel_path)
+) -> types.DirectoryListing | Response:
+    # doubles as a raw file download (from either loose object storage or a packfile slice) and an S3-style
+    # prefix+delimiter directory listing
+    result: types.DirectoryListing | Response
+    current: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path_as_of_seq(
+        repo.session, repo.name, rel_path, seq
+    )
     if current is not None:
-        result = FileResponse(repo.object_store.get_location_for_address(current.sha256))
+        if repo.object_store.has_loose_address(current.sha256):
+            result = FileResponse(repo.object_store.get_location_for_address(current.sha256))
+        else:
+            raw_bytes: bytes = repo.object_store.read_raw_bytes(current.sha256, repo.session)
+            result = Response(content=raw_bytes, media_type="application/octet-stream")
     else:
+        if seq is not None:
+            raise HTTPException(HTTP_404_NOT_FOUND, f"file not found at seq {seq}: {rel_path}")
         prefix: str = rel_path.rstrip("/") + "/" if rel_path else ""
         page: object_record.DirectoryPage = object_record.ObjectRecord.get_directory_page(
             repo.session, repo.name, prefix, limit, cursor

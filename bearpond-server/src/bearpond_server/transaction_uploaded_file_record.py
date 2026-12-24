@@ -1,8 +1,11 @@
 import sqlalchemy
 from sqlalchemy import orm
+from sqlalchemy.dialects import postgresql, sqlite
 
 from bearpond_protocol import types
 from . import base
+
+_SQL_CHUNK_SIZE: int = 500
 
 
 # ======================================================================================================================
@@ -53,6 +56,34 @@ class TransactionUploadedFileRecord(base.Base):
             existing.sha256 = file.sha256
             existing.size = file.size
         session.flush()
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def record_files(session: orm.Session, repo_name: str, txn_uuid: str, files: list[types.FileMetadata]) -> None:
+        # bulk-record a batch of uploaded files idempotently so retrying a batch rewrites or skips existing rows cleanly
+        rows_by_path: dict[str, dict[str, object]] = {}
+        for each_file in files:
+            rows_by_path[each_file.path] = {
+                "repo_name": repo_name,
+                "txn_uuid": txn_uuid,
+                "path": each_file.path,
+                "sha256": str(each_file.sha256),
+                "size": each_file.size,
+            }
+        all_rows: list[dict[str, object]] = list(rows_by_path.values())
+        dialect_name: str = session.get_bind().dialect.name
+        start_index: int = 0
+        while start_index < len(all_rows):
+            chunk: list[dict[str, object]] = all_rows[start_index : start_index + _SQL_CHUNK_SIZE]
+            if dialect_name == "postgresql":
+                pg_stmt: postgresql.Insert = postgresql.insert(TransactionUploadedFileRecord).values(chunk)
+                session.execute(pg_stmt.on_conflict_do_nothing(index_elements=["repo", "txn_uuid", "path"]))
+            else:
+                sq_stmt: sqlite.Insert = sqlite.insert(TransactionUploadedFileRecord).values(chunk)
+                session.execute(sq_stmt.on_conflict_do_nothing(index_elements=["repo", "txn_uuid", "path"]))
+            start_index += _SQL_CHUNK_SIZE
+        if all_rows:
+            session.flush()
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod

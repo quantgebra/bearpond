@@ -1,5 +1,8 @@
 {% if files %}
-<div class="section-header"><h2>{{ heading }}</h2><span class="muted">{{ files | length }}</span></div>
+<div class="section-header"><h2>{{ heading }}</h2><span class="muted">{{ total_count }}</span></div>
+{% if total_count > (files | length) %}
+<p class="muted">Showing first {{ files | length }} of {{ total_count }} files.</p>
+{% endif %}
 <div class="table-card">
     <table>
         <thead><tr><th>Path</th><th class="number">Size</th><th>SHA-256</th></tr></thead>

@@ -12,7 +12,7 @@ pip install bearpond
 
 ## Usage
 
-**Inspect and clone a repository.** Before cloning, you can list repositories, inspect a repository's version and total size, or browse its directories without creating a local workspace. Workspaces are always bound to a remote repo — `clone` is the only way one comes into being, and afterwards no command needs a `--server` flag (the binding lives in `.bearpond/config.json`):
+**Inspect and clone a repository.** Before cloning, you can list repositories, inspect a repository's version and total size, or browse its directories without creating a local workspace. Workspaces are always bound to a remote repo — `clone` is the only way one comes into being, and afterwards no command needs a `--server` flag (the binding and current workspace state live in `.bearpond/workspace.sqlite`):
 
 ```bash
 bearpond repo-create http://localhost:8000/trades
@@ -27,7 +27,7 @@ cd trades
 bearpond clone http://localhost:8000/trades ./trades-2024-01 --query month=01
 ```
 
-**Commit files.** Like git, staging is local and the server interaction is one short, atomic action — `add` records file metadata in the staging area (`.bearpond/staged.json`), and `commit` begins a transaction, uploads everything staged, and commits in one go. All run from inside the cloned workspace:
+**Commit files.** Like git, staging is local and the server interaction is one short, atomic action — `add` records file metadata in the local SQLite staging index (`.bearpond/workspace.sqlite`), and `commit` begins a transaction, uploads everything staged (batching small files into compressed pack streams and streaming large files directly), and commits in one go. All run from inside the cloned workspace:
 
 ```bash
 bearpond add ./out/year=2024            # a directory expands to the files beneath it
@@ -54,8 +54,8 @@ bearpond revert --seq 42 -m "rolling back a bad ingest"
 
 ```bash
 bearpond pull
-# the workspace now holds a verified local mirror, with .bearpond/manifest.json
-# recording exactly which server manifest it represents
+# the workspace now holds a verified local mirror, with .bearpond/workspace.sqlite
+# recording the current server manifest snapshot it represents (without keeping historical blobs)
 ```
 
 **Pull a specific version:**
@@ -70,7 +70,7 @@ bearpond pull --seq 42
 ```bash
 bearpond pull --query month=01
 # workspace now tracks only paths whose logical path contains month=01
-# files that no longer match are pruned; the saved query is in .bearpond/query.json
+# files that no longer match are pruned; the saved query is recorded in .bearpond/workspace.sqlite
 
 bearpond pull --query month=01 day=15
 # multiple terms are ANDed: the path must contain every segment
@@ -88,7 +88,7 @@ bearpond pull
 # re-sync the current saved view (full mirror or filtered view)
 ```
 
-Switching queries or `--seq` requires a clean workspace — no in-progress pull and no staged changes. The workspace records the full server manifest in `.bearpond/manifest.json`, the current query in `.bearpond/query.json`, and the paths it has taken responsibility for in `.bearpond/pulled.json`.
+Switching queries or `--seq` requires a clean workspace — no in-progress pull and no staged changes. The workspace records its current manifest snapshot, active query, pulled-file ownership, and `(mtime_ns, size)` stat cache in `.bearpond/workspace.sqlite` (holding strictly current workspace state, never historical versions).
 
 Hive-style `key=value` directories are the most useful convention for subset pulls, but they are not required.
 

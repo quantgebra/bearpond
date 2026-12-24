@@ -371,14 +371,16 @@ def cmd_log(args: argparse.Namespace) -> None:
     repo_url: RepoUrl = resolve_repo_target(url_arg)
     token: str | None = resolve_token(args.token, repo_url.server)
     with server_client.ServerClient(repo_url.server, repo_url.repo, token=token) as server:
-        page: types.CommitHistoryPage = server.get_commit_history(limit=args.limit, before_seq=before_seq)
+        page: types.CommitSummaryHistoryPage = server.get_commit_summaries(limit=args.limit, before_seq=before_seq)
     for record in page.records:
         author: str = record.user or "-"
         reason: str = record.reason or "(no message)"
         print(f"commit {record.commit_hash[:12]}  manifest-{record.seq:08d}")
         print(f"Author: {author}    Date: {record.committed_at}")
         print(f"    {reason}")
-        print(f"    +{len(record.added)} -{len(record.removed)} ~{len(record.updated)} file(s)")
+        print(
+            f"    +{record.files_added_count} -{record.files_removed_count} ~{record.files_updated_count} file(s)"
+        )
         print()
 
 

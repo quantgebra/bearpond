@@ -17,8 +17,9 @@ def get_metadata() -> sqlalchemy.MetaData:
     # every table of the server is registered once the modules that define them have been imported
     auth_schema.get_metadata()
     rbac_schema.get_metadata()
-    from . import auth_settings_record, commit_record, object_record, repo_record, transaction_record  # noqa: F401
-    from . import transaction_uploaded_file_record  # noqa: F401
+    from . import auth_settings_record, commit_record, object_record, packed_object_record  # noqa: F401
+    from . import repo_record, transaction_declared_file_record  # noqa: F401
+    from . import transaction_record, transaction_uploaded_file_record  # noqa: F401
     from .permissions import grant_rule_record  # noqa: F401
 
     return base.Base.metadata

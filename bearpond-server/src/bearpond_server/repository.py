@@ -1,19 +1,22 @@
 import bisect
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime, timezone
 from typing import TypeVar
 
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy import orm
 
+from bearpond_protocol import batch_stream
 from bearpond_protocol import types
 from . import commit_record
 from . import object_record
 from . import object_store
+from . import packed_object_record
 from . import repo_record
 from . import transaction
+from . import transaction_declared_file_record
 from . import transaction_record
 from . import transaction_uploaded_file_record
 
@@ -129,9 +132,14 @@ class Repository:
                 f"path cannot be both removed and updated: {overlap_path}"
             )
         
+        # load existing live rows only for the paths declared in this transaction
+        existing_by_path: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_for_paths(
+            self.session, self.name, added_paths | removed_paths | updated_paths
+        )
+
         # verify removed paths
         for removed_file in removed:
-            current_for_removal: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, removed_file.path)
+            current_for_removal: types.FileMetadata | None = existing_by_path.get(removed_file.path)
             # a missing removal target means the client's view of the lake is stale
             if current_for_removal is None:
                 raise transaction.TransactionConflictError(
@@ -146,7 +154,7 @@ class Repository:
         
         # verify added paths
         for added_file in added:
-            existing: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, added_file.path)
+            existing: types.FileMetadata | None = existing_by_path.get(added_file.path)
             # added path must not already exist in repository
             if existing is not None:
                 if existing.sha256 == added_file.sha256:
@@ -162,7 +170,7 @@ class Repository:
         
         # verify updated paths
         for updated_file in updated:
-            current_for_update: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(self.session, self.name, updated_file.path)
+            current_for_update: types.FileMetadata | None = existing_by_path.get(updated_file.path)
             # a missing update target means the client's view of the lake is stale
             if current_for_update is None:
                 raise transaction.TransactionConflictError(
@@ -204,6 +212,10 @@ class Repository:
     def get_transaction(self, txn_uuid: types.TxnUuid) -> transaction.Transaction | None:
         # None means no open transaction has this id — the caller decides whether that is an error
         return transaction_record.TransactionRecord.get_transaction(self.session, self.name, txn_uuid)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def get_open_transaction_created_at(self, txn_uuid: types.TxnUuid) -> str | None:
+        return transaction_record.TransactionRecord.get_created_at_by_txn_uuid(self.session, self.name, txn_uuid)
     
     # ------------------------------------------------------------------------------------------------------------------
     async def upload_file(
@@ -239,6 +251,62 @@ class Repository:
         
         # echo back what was stored so the caller can confirm size and hash match
         return uploaded_file
+
+    # ------------------------------------------------------------------------------------------------------------------
+    async def upload_file_by_txn_uuid(
+        self, txn_uuid: types.TxnUuid, rel_path: str, chunks: AsyncIterator[bytes]
+    ) -> types.FileMetadata:
+        # validate transaction existence and fetch only this path's declared metadata without deserializing the full manifest
+        if self.get_open_transaction_created_at(txn_uuid) is None:
+            raise transaction.TransactionNotFoundError(f"unknown transaction: {txn_uuid}")
+        declared: types.FileMetadata | None = (
+            transaction_declared_file_record.TransactionDeclaredFileRecord.get_file_by_path(
+                self.session, self.name, txn_uuid, rel_path
+            )
+        )
+        if declared is None:
+            raise transaction.TransactionValidationError(
+                f"path was not declared when the transaction was opened: {rel_path}"
+            )
+        try:
+            await self.object_store.upload(declared.sha256, chunks, declared.size)
+        except object_store.ObjectStoreError as error:
+            raise transaction.TransactionValidationError(str(error)) from error
+        transaction_uploaded_file_record.TransactionUploadedFileRecord.record_file(
+            self.session, self.name, txn_uuid, declared
+        )
+        return declared
+
+    # ------------------------------------------------------------------------------------------------------------------
+    async def upload_files_batch(
+        self, txn: transaction.Transaction, chunks: AsyncIterator[bytes]
+    ) -> list[types.FileMetadata]:
+        # build expected metadata map for all added and updated paths declared by this transaction
+        declared_by_path: dict[str, types.FileMetadata] = {}
+        for added_file in txn.added:
+            declared_by_path[added_file.path] = added_file
+        for updated_file in txn.updated:
+            declared_by_path[updated_file.path] = types.FileMetadata(
+                path=updated_file.path, sha256=updated_file.new_sha256, size=updated_file.new_size
+            )
+        uploaded_files: list[types.FileMetadata] = await self._decode_pack_and_record_batch(
+            txn.txn_uuid, chunks, declared_by_path
+        )
+        for each_uploaded in uploaded_files:
+            self._merge_uploaded_in_memory(txn, each_uploaded)
+        return uploaded_files
+
+    # ------------------------------------------------------------------------------------------------------------------
+    async def upload_files_batch_by_txn_uuid(
+        self, txn_uuid: types.TxnUuid, chunks: AsyncIterator[bytes]
+    ) -> list[types.FileMetadata]:
+        # stateless HTTP batch upload path: verify open transaction by primary key and query only the batch's declared rows
+        if self.get_open_transaction_created_at(txn_uuid) is None:
+            raise transaction.TransactionNotFoundError(f"unknown transaction: {txn_uuid}")
+        uploaded_files: list[types.FileMetadata] = await self._decode_pack_and_record_batch(
+            txn_uuid, chunks, None
+        )
+        return uploaded_files
     
     # ------------------------------------------------------------------------------------------------------------------
     def commit(self, txn: transaction.Transaction) -> types.CommitResponse:
@@ -249,15 +317,22 @@ class Repository:
             raise transaction.TransactionValidationError(f"declared files not yet uploaded: {sorted(missing)}")
         
         with _commit_lock:
-            # objects were placed during upload; commit just verifies they are still present before recording
-            # the mapping. A missing object means an upload was lost or cleaned up since begin.
+            # objects were placed during upload; commit verifies in one batched check that all remain present
+            needed_addresses: set[types.Sha256] = set()
             for added_file in txn.added:
-                if not self.object_store.contains_address(added_file.sha256):
+                needed_addresses.add(added_file.sha256)
+            for updated_file in txn.updated:
+                needed_addresses.add(updated_file.new_sha256)
+            present_addresses: set[types.Sha256] = self.object_store.find_present_addresses(
+                needed_addresses, self.session
+            )
+            for added_file in txn.added:
+                if added_file.sha256 not in present_addresses:
                     raise transaction.TransactionConflictError(
                         f"uploaded object missing from store: {added_file.path}"
                     )
             for updated_file in txn.updated:
-                if not self.object_store.contains_address(updated_file.new_sha256):
+                if updated_file.new_sha256 not in present_addresses:
                     raise transaction.TransactionConflictError(
                         f"uploaded object missing from store: {updated_file.path}"
                     )
@@ -282,25 +357,30 @@ class Repository:
     # ------------------------------------------------------------------------------------------------------------------
     def get_commit_response(self, txn_uuid: types.TxnUuid) -> types.CommitResponse | None:
         # a transaction's state is deleted once it commits, so a retried commit (e.g. its response was lost to a
-        # crash or timeout) is answered from the commit record instead. None means no commit has this txn_uuid
-        prior: types.CommitRecord | None = commit_record.CommitRecord.get_commit_by_txn_uuid(
+        # crash or timeout) is answered from the commit summary instead. None means no commit has this txn_uuid
+        prior: types.CommitSummary | None = commit_record.CommitRecord.get_commit_summary_by_txn_uuid(
             self.session, self.name, txn_uuid
         )
         result: types.CommitResponse | None = None
         if prior is not None:
             result = types.CommitResponse(
                 seq=prior.seq,
-                files_added_count=len(prior.added),
-                files_removed_count=len(prior.removed),
-                files_updated_count=len(prior.updated),
+                files_added_count=prior.files_added_count,
+                files_removed_count=prior.files_removed_count,
+                files_updated_count=prior.files_updated_count,
             )
         return result
-    
+
     # ------------------------------------------------------------------------------------------------------------------
     def abort(self, txn: transaction.Transaction) -> None:
         # objects uploaded for this transaction are left in the store as orphans until garbage collection reclaims any
         # object not referenced by a committed manifest; this keeps abort simple and stateless
         transaction_record.TransactionRecord.delete_by_txn_uuid(self.session, self.name, txn.txn_uuid)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def abort_by_txn_uuid(self, txn_uuid: types.TxnUuid) -> None:
+        if self.get_open_transaction_created_at(txn_uuid) is not None:
+            transaction_record.TransactionRecord.delete_by_txn_uuid(self.session, self.name, txn_uuid)
     
     # ------------------------------------------------------------------------------------------------------------------
     def get_current_seq(self) -> int:
@@ -320,6 +400,90 @@ class Repository:
             )
             manifest = types.Manifest(seq=seq, created_at=committed_at, files=files)
         return manifest
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def get_manifest_page(self, seq: int, limit: int, after_path: str | None = None) -> types.ManifestPage | None:
+        committed_at: str | None = commit_record.CommitRecord.get_committed_at_by_seq(self.session, self.name, seq)
+        page: types.ManifestPage | None = None
+        if committed_at is not None:
+            rows: object_record.ManifestPageRows = object_record.ObjectRecord.get_manifest_page_as_of_seq(
+                self.session, self.name, seq, limit, after_path
+            )
+            page = types.ManifestPage(
+                seq=seq,
+                created_at=committed_at,
+                files=rows.files,
+                next_cursor=rows.next_cursor,
+            )
+        return page
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def get_manifest_diff(self, from_seq: int, to_seq: int) -> types.ManifestDiff | None:
+        if from_seq < 0 or to_seq < from_seq:
+            raise transaction.TransactionValidationError(
+                f"invalid manifest diff range: from_seq={from_seq}, to_seq={to_seq}"
+            )
+
+        diff: types.ManifestDiff | None = None
+        if to_seq == 0:
+            if self.get_current_seq() == 0:
+                diff = types.ManifestDiff(from_seq=0, to_seq=0, created_at=None, upserted=[], removed_paths=[])
+        else:
+            to_committed_at: str | None = commit_record.CommitRecord.get_committed_at_by_seq(
+                self.session, self.name, to_seq
+            )
+            from_valid: bool = True
+            if from_seq > 0:
+                from_valid = (
+                    commit_record.CommitRecord.get_committed_at_by_seq(self.session, self.name, from_seq) is not None
+                )
+            if to_committed_at is not None and from_valid:
+                if from_seq == to_seq:
+                    diff = types.ManifestDiff(
+                        from_seq=from_seq,
+                        to_seq=to_seq,
+                        created_at=to_committed_at,
+                        upserted=[],
+                        removed_paths=[],
+                    )
+                else:
+                    rows: object_record.ManifestDiffRows = object_record.ObjectRecord.get_manifest_diff(
+                        self.session, self.name, from_seq, to_seq
+                    )
+                    diff = types.ManifestDiff(
+                        from_seq=from_seq,
+                        to_seq=to_seq,
+                        created_at=to_committed_at,
+                        upserted=rows.upserted,
+                        removed_paths=rows.removed_paths,
+                    )
+        return diff
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def prepare_batch_download(self, paths: list[str], seq: int | None = None) -> Iterator[bytes]:
+        if seq is not None:
+            if commit_record.CommitRecord.get_committed_at_by_seq(self.session, self.name, seq) is None:
+                raise FileNotFoundInRepositoryError(f"no manifest for seq {seq}")
+
+        found_by_path: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_files_for_paths_as_of_seq(
+            self.session, self.name, paths, seq
+        )
+        ordered_items: list[types.FileMetadata] = []
+        needed_addresses: set[types.Sha256] = set()
+        for rel_path in paths:
+            item: types.FileMetadata | None = found_by_path.get(rel_path)
+            if item is None:
+                raise FileNotFoundInRepositoryError(f"file not found: {rel_path}")
+            ordered_items.append(item)
+            needed_addresses.add(item.sha256)
+
+        packed_by_sha256: dict[types.Sha256, packed_object_record.PackedSlice] = (
+            packed_object_record.PackedObjectRecord.get_by_sha256_many(self.session, needed_addresses)
+        )
+        frame_iter: Iterator[batch_stream.BatchFrame] = self.object_store.iter_stored_payloads(
+            ordered_items, packed_by_sha256
+        )
+        return batch_stream.iter_encoded_stream(frame_iter)
     
     # ------------------------------------------------------------------------------------------------------------------
     def revert(self, target_seq: int, user: str | None = None, reason: str | None = None) -> types.CommitResponse:
@@ -335,13 +499,19 @@ class Repository:
         
         # historical content is normally retained forever, but a future GC could reclaim something no longer live
         # at any retained seq — this is the one place that would surface as a revert failure rather than corruption
+        revert_addresses: set[types.Sha256] = set()
         for added_file in diff.added:
-            if not self.object_store.contains_address(added_file.sha256):
+            revert_addresses.add(added_file.sha256)
+        for updated_file in diff.updated:
+            revert_addresses.add(updated_file.new_sha256)
+        present_for_revert: set[types.Sha256] = self.object_store.find_present_addresses(revert_addresses, self.session)
+        for added_file in diff.added:
+            if added_file.sha256 not in present_for_revert:
                 raise transaction.TransactionValidationError(
                     f"cannot revert: content for {added_file.path} is no longer available"
                 )
         for updated_file in diff.updated:
-            if not self.object_store.contains_address(updated_file.new_sha256):
+            if updated_file.new_sha256 not in present_for_revert:
                 raise transaction.TransactionValidationError(
                     f"cannot revert: content for {updated_file.path} is no longer available"
                 )
@@ -352,15 +522,92 @@ class Repository:
             added=diff.added, removed=diff.removed, updated=diff.updated, user=user, reason=reason,
         )
         txn: transaction.Transaction = self.begin_transaction(manifest)
-        for added_file in txn.added:
-            self._record_uploaded_file(txn, added_file)
+        resident_uploads: list[types.FileMetadata] = list(txn.added)
         for updated_file in txn.updated:
-            uploaded_file: types.FileMetadata = types.FileMetadata(
-                path=updated_file.path, sha256=updated_file.new_sha256, size=updated_file.new_size
+            resident_uploads.append(
+                types.FileMetadata(
+                    path=updated_file.path, sha256=updated_file.new_sha256, size=updated_file.new_size
+                )
             )
-            self._record_uploaded_file(txn, uploaded_file)
-        
+        if resident_uploads:
+            transaction_uploaded_file_record.TransactionUploadedFileRecord.record_files(
+                self.session, self.name, txn.txn_uuid, resident_uploads
+            )
+            txn.uploaded = sorted(resident_uploads, key=lambda f: f.path)
+
         return self.commit(txn)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    async def _decode_pack_and_record_batch(
+        self,
+        txn_uuid: types.TxnUuid,
+        chunks: AsyncIterator[bytes],
+        preloaded_declared: dict[str, types.FileMetadata] | None,
+    ) -> list[types.FileMetadata]:
+        raw_decoded: list[batch_stream.DecodedBatchFile] = []
+        streamed_paths: set[str] = set()
+        try:
+            async for frame in batch_stream.aiter_decoded_frames(chunks):
+                decoded: batch_stream.DecodedBatchFile = batch_stream.decode_and_verify_frame(frame)
+                raw_decoded.append(decoded)
+                streamed_paths.add(decoded.path)
+        except batch_stream.BatchStreamError as error:
+            raise transaction.TransactionValidationError(str(error)) from error
+
+        declared_by_path: dict[str, types.FileMetadata]
+        if preloaded_declared is not None:
+            declared_by_path = preloaded_declared
+        else:
+            declared_by_path = transaction_declared_file_record.TransactionDeclaredFileRecord.get_files_for_paths(
+                self.session, self.name, txn_uuid, streamed_paths
+            )
+
+        uploaded_files: list[types.FileMetadata] = []
+        for decoded_entry in raw_decoded:
+            expected: types.FileMetadata | None = declared_by_path.get(decoded_entry.path)
+            if expected is None:
+                raise transaction.TransactionValidationError(
+                    f"path was not declared when the transaction was opened: {decoded_entry.path}"
+                )
+            if decoded_entry.sha256 != expected.sha256:
+                raise transaction.TransactionValidationError(
+                    f"sha256 mismatch for {decoded_entry.path}: expected {expected.sha256}, got {decoded_entry.sha256}"
+                )
+            if decoded_entry.raw_size != expected.size:
+                raise transaction.TransactionValidationError(
+                    f"uploaded size does not match declared size for {decoded_entry.path}: "
+                    f"expected {expected.size}, got {decoded_entry.raw_size}"
+                )
+            uploaded_files.append(expected)
+
+        candidate_addresses: set[types.Sha256] = set()
+        for decoded_entry in raw_decoded:
+            candidate_addresses.add(decoded_entry.sha256)
+        present_addresses: set[types.Sha256] = self.object_store.find_present_addresses(
+            candidate_addresses, self.session
+        )
+
+        pack_inputs: list[object_store.PackEntryInput] = []
+        for decoded_entry in raw_decoded:
+            if decoded_entry.sha256 not in present_addresses:
+                pack_inputs.append(
+                    object_store.PackEntryInput(
+                        sha256=decoded_entry.sha256,
+                        raw_size=decoded_entry.raw_size,
+                        codec=decoded_entry.codec,
+                        stored_payload=decoded_entry.stored_payload,
+                    )
+                )
+
+        if pack_inputs:
+            slices: list[packed_object_record.PackedSlice] = self.object_store.write_pack(pack_inputs)
+            packed_object_record.PackedObjectRecord.record_slices(self.session, slices)
+
+        if uploaded_files:
+            transaction_uploaded_file_record.TransactionUploadedFileRecord.record_files(
+                self.session, self.name, txn_uuid, uploaded_files
+            )
+        return uploaded_files
     
     # ------------------------------------------------------------------------------------------------------------------
     def _record_uploaded_file(self, txn: transaction.Transaction, uploaded_file: types.FileMetadata) -> None:
@@ -368,7 +615,10 @@ class Repository:
         transaction_uploaded_file_record.TransactionUploadedFileRecord.record_file(
             self.session, self.name, txn.txn_uuid, uploaded_file
         )
-        
+        self._merge_uploaded_in_memory(txn, uploaded_file)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _merge_uploaded_in_memory(self, txn: transaction.Transaction, uploaded_file: types.FileMetadata) -> None:
         # keep the in-memory transaction in step so the caller can commit the same object — the list stays sorted by
         # path with one entry per path, matching what the store returns on load
         index: int = bisect.bisect_left(txn.uploaded, uploaded_file.path, key=lambda f: f.path)
@@ -398,11 +648,6 @@ class Repository:
     
     # ------------------------------------------------------------------------------------------------------------------
     def _check_commit_against_lake(self, txn: transaction.Transaction) -> None:
-        # what the lake holds now, which another commit may have changed since the transaction began
-        current_path_2_metadata: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_by_path(
-            self.session, self.name
-        )
-        
         # a path can only be in one of added, removed, or updated within a single commit
         added_paths: set[str] = {f.path for f in txn.added}
         removed_paths: set[str] = {f.path for f in txn.removed}
@@ -413,6 +658,11 @@ class Repository:
             raise transaction.TransactionValidationError(f"path cannot be both added and updated: {path}")
         for path in removed_paths & updated_paths:
             raise transaction.TransactionValidationError(f"path cannot be both removed and updated: {path}")
+
+        # load only the paths touched by this transaction rather than the entire live lake
+        current_path_2_metadata: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_for_paths(
+            self.session, self.name, added_paths | removed_paths | updated_paths
+        )
         
         # an added path must not be live at all — different content is a conflict against the lake, identical content
         # is a no-op validation failure, and both are rejected: every recorded commit changes the lake by construction
@@ -464,18 +714,22 @@ class Repository:
             parent_commit_hash, seq, committed_at, txn.added, txn.removed, txn.updated, txn.user, txn.reason
         )
         
-        # flip the pointers: a removed or updated path's live row is marked as removed, which keeps the whole history
-        # of the path, and an added or updated path gets a new live row
-        for added_file in txn.added:
-            object_record.ObjectRecord.add_live_file(self.session, self.name, added_file, txn.txn_uuid, seq)
+        # flip the pointers in bulk: mark removed and updated live rows as removed first, then insert new live rows
+        paths_to_remove: list[str] = []
         for removed_file in txn.removed:
-            object_record.ObjectRecord.remove_live_file(self.session, self.name, removed_file.path, txn.txn_uuid, seq)
+            paths_to_remove.append(removed_file.path)
         for updated_file in txn.updated:
-            object_record.ObjectRecord.remove_live_file(self.session, self.name, updated_file.path, txn.txn_uuid, seq)
-            replacement: types.FileMetadata = types.FileMetadata(
-                path=updated_file.path, sha256=updated_file.new_sha256, size=updated_file.new_size
+            paths_to_remove.append(updated_file.path)
+        object_record.ObjectRecord.remove_live_files(self.session, self.name, paths_to_remove, txn.txn_uuid, seq)
+
+        files_to_add: list[types.FileMetadata] = list(txn.added)
+        for updated_file in txn.updated:
+            files_to_add.append(
+                types.FileMetadata(
+                    path=updated_file.path, sha256=updated_file.new_sha256, size=updated_file.new_size
+                )
             )
-            object_record.ObjectRecord.add_live_file(self.session, self.name, replacement, txn.txn_uuid, seq)
+        object_record.ObjectRecord.add_live_files(self.session, self.name, files_to_add, txn.txn_uuid, seq)
         
         result: types.CommitRecord = types.CommitRecord(
             commit_hash=commit_hash,
@@ -511,4 +765,17 @@ class RepositoryExistsError(RepositoryError):
 
 # ======================================================================================================================
 class InvalidRepositoryNameError(RepositoryError):
+    pass
+
+
+# ======================================================================================================================
+class FileNotFoundInRepositoryError(RepositoryError):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
     pass

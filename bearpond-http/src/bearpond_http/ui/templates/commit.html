@@ -7,9 +7,9 @@
     </div>
 </div>
 <div class="stats">
-    <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>Added</span><span class="stat-value">{{ page.added | length }}</span></div>
-    <div class="stat"><span class="stat-label"><i class="dot dot-red"></i>Removed</span><span class="stat-value">{{ page.removed | length }}</span></div>
-    <div class="stat"><span class="stat-label"><i class="dot dot-amber"></i>Changed</span><span class="stat-value">{{ page.updated | length }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>Added</span><span class="stat-value">{{ page.added_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-red"></i>Removed</span><span class="stat-value">{{ page.removed_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-amber"></i>Changed</span><span class="stat-value">{{ page.updated_count }}</span></div>
 </div>
 <section class="panel">
     <dl class="facts">
@@ -18,10 +18,13 @@
         <dt>Transaction</dt><dd><code>{{ page.txn_uuid }}</code></dd>
     </dl>
 </section>
-{% with heading = "Added", files = page.added %}{% include "commit_files.html" %}{% endwith %}
-{% with heading = "Removed", files = page.removed %}{% include "commit_files.html" %}{% endwith %}
+{% with heading = "Added", files = page.added, total_count = page.added_count %}{% include "commit_files.html" %}{% endwith %}
+{% with heading = "Removed", files = page.removed, total_count = page.removed_count %}{% include "commit_files.html" %}{% endwith %}
 {% if page.updated %}
-<div class="section-header"><h2>Changed</h2><span class="muted">{{ page.updated | length }}</span></div>
+<div class="section-header"><h2>Changed</h2><span class="muted">{{ page.updated_count }}</span></div>
+{% if page.updated_count > (page.updated | length) %}
+<p class="muted">Showing first {{ page.updated | length }} of {{ page.updated_count }} files.</p>
+{% endif %}
 <div class="table-card">
     <table>
         <thead><tr><th>Path</th><th class="number">Was</th><th class="number">Is</th><th>SHA-256</th></tr></thead>

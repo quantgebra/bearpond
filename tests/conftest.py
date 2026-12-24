@@ -15,6 +15,7 @@ import uvicorn
 from testcontainers.community import postgres
 from sqlalchemy import orm
 
+from bearpond_client import workspace_store
 from bearpond_http import app as http_app
 from bearpond_protocol import types
 from bearpond_server import config
@@ -144,10 +145,9 @@ def running_server(srv: server_module.Server, application: FastAPI | None = None
 
 # ----------------------------------------------------------------------------------------------------------------------
 def write_workspace_config(workdir: Path, server: str, repo: str = REPO_NAME) -> None:
-    # a .bearpond/config.json as clone would have written it
-    config_dir: Path = workdir / ".bearpond"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    (config_dir / "config.json").write_text(json.dumps({"server": server, "repo": repo}))
+    # bind workdir to a remote server and repository in .bearpond/workspace.sqlite as clone would
+    store: workspace_store.WorkspaceStore = workspace_store.WorkspaceStore(workdir)
+    store.save_remote_config(server, repo)
 
 
 # ----------------------------------------------------------------------------------------------------------------------

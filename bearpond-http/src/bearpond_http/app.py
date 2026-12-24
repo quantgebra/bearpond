@@ -114,6 +114,12 @@ def _register_exception_handlers(application: FastAPI) -> None:
     ) -> JSONResponse:
         return JSONResponse(status_code=HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
 
+    @application.exception_handler(repository.FileNotFoundInRepositoryError)
+    def handle_file_not_found_in_repository(
+        request: Request, exc: repository.FileNotFoundInRepositoryError
+    ) -> JSONResponse:
+        return JSONResponse(status_code=HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+
     @application.exception_handler(repository.RepositoryError)
     def handle_repository_error(
         request: Request, exc: repository.RepositoryError
