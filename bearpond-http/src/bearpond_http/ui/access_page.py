@@ -7,11 +7,13 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from barnowl_auth.core import auth_error
+from barnowl_auth.oidc import oidc_provider
 from barnowl_auth.oidc import oidc_provider_record
 from barnowl_auth.oidc import oidc_provider_settings
 from barnowl_auth.oidc import oidc_settings
 from barnowl_rbac import role_mapping_record
 from barnowl_rbac import role_record
+from barnowl_rbac import role_service
 from sqlalchemy import orm
 from starlette.status import HTTP_303_SEE_OTHER
 
@@ -68,6 +70,23 @@ class ProviderRow(BaseModel):
     inspect_href: str
     # where the forms that act on the provider post to
     action_path: str
+    last_error_detail: str | None = None
+    last_error_at: str | None = None
+
+
+# ======================================================================================================================
+class AccessMappingRow(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    provider_name: str
+    provider_group_name: str
+    group_name: str
 
 
 # ======================================================================================================================
@@ -121,6 +140,8 @@ class AccessModel(BaseModel):
     session_duration_minutes: int
     is_local_enabled: bool
     provider_rows: list[ProviderRow]
+    mapping_rows: list[AccessMappingRow] = []
+    seen_provider_group_names: list[str] = []
     rule_rows: list[RuleRow]
     # the problems of rules that the permissions of this version no longer agree with
     dangling_texts: list[str]
@@ -303,6 +324,12 @@ class AccessPage(page_resource.PageResource):
             self.remove_provider,
             methods=["POST"],
             response_class=HTMLResponse,
+        )
+        router.add_api_route(
+            f"{_ACCESS_PATH}/mappings", self.add_mapping, methods=["POST"], response_class=HTMLResponse
+        )
+        router.add_api_route(
+            f"{_ACCESS_PATH}/mappings/delete", self.remove_mapping, methods=["POST"], response_class=HTMLResponse
         )
         router.add_api_route(f"{_ACCESS_PATH}/rules", self.add_grant, methods=["POST"], response_class=HTMLResponse)
         router.add_api_route(
@@ -494,6 +521,46 @@ class AccessPage(page_resource.PageResource):
         )
 
     # ------------------------------------------------------------------------------------------------------------------
+    def add_mapping(
+        self,
+        request: Request,
+        csrf_token: str = Form("", alias="_csrf"),
+        provider_name: str = Form(""),
+        provider_group_name: str = Form(""),
+        group_name: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    ) -> Response:
+        # maps an OIDC provider group claim to a role directly from the Access page
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        mapping: role_service.MappingInput = role_service.MappingInput(
+            provider_name=provider_name, provider_group_name=provider_group_name.strip(), role_name=group_name
+        )
+        return self._run_then_show_access(
+            request, services, session, found, lambda: services.roles.add_mapping(services.session, mapping)
+        )
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def remove_mapping(
+        self,
+        request: Request,
+        csrf_token: str = Form("", alias="_csrf"),
+        provider_name: str = Form(""),
+        provider_group_name: str = Form(""),
+        group_name: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    ) -> Response:
+        # removes an OIDC provider group to role mapping directly from the Access page
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        mapping: role_service.MappingInput = role_service.MappingInput(
+            provider_name=provider_name, provider_group_name=provider_group_name, role_name=group_name
+        )
+        return self._run_then_show_access(
+            request, services, session, found, lambda: services.roles.remove_mapping(services.session, mapping)
+        )
+
+    # ------------------------------------------------------------------------------------------------------------------
     def add_grant(
         self,
         request: Request,
@@ -572,9 +639,15 @@ class AccessPage(page_resource.PageResource):
         providers: list[ProviderView] = self._list_providers(services)
         roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all(services.session)
 
-        # the providers, each with where its forms go
+        # the providers, each with where its forms go and any recent OIDC failure recorded in memory
         provider_rows: list[ProviderRow] = []
         for provider in providers:
+            cached_provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
+                services.session, provider.settings.provider_name
+            )
+            last_failure: oidc_provider.OidcFailure | None = (
+                cached_provider.get_last_failure() if cached_provider is not None else None
+            )
             provider_row: ProviderRow = ProviderRow(
                 provider_name=provider.settings.provider_name,
                 label=provider.settings.label,
@@ -584,8 +657,27 @@ class AccessPage(page_resource.PageResource):
                 edit_href=make_provider_path(provider.settings.provider_name),
                 inspect_href=f"/auth/oidc/{quote(provider.settings.provider_name)}/inspect",
                 action_path=make_provider_path(provider.settings.provider_name),
+                last_error_detail=last_failure.detail if last_failure is not None else None,
+                last_error_at=last_failure.occurred_datetime.isoformat() if last_failure is not None else None,
             )
             provider_rows.append(provider_row)
+
+        # current OIDC group -> role mappings and observed provider groups so admins can map them on Access too
+        mapping_rows: list[AccessMappingRow] = []
+        for role_view in services.roles.get_roles(services.session):
+            for mapped_source in role_view.mapped_from:
+                mapping_row: AccessMappingRow = AccessMappingRow(
+                    provider_name=mapped_source.provider_name,
+                    provider_group_name=mapped_source.provider_group_name,
+                    group_name=role_view.role_name,
+                )
+                mapping_rows.append(mapping_row)
+        mapping_rows.sort(key=lambda row: (row.provider_name, row.provider_group_name, row.group_name))
+
+        seen_group_set: set[str] = set()
+        for observed_group in services.roles.get_provider_groups(services.session):
+            seen_group_set.add(observed_group.provider_group_name)
+        seen_provider_group_names: list[str] = sorted(seen_group_set)
 
         # a row for every grant of every rule, which is what an administrator adds and removes
         rule_rows: list[RuleRow] = []
@@ -635,6 +727,8 @@ class AccessPage(page_resource.PageResource):
             session_duration_minutes=config.session_duration_minutes,
             is_local_enabled=config.is_local_enabled,
             provider_rows=provider_rows,
+            mapping_rows=mapping_rows,
+            seen_provider_group_names=seen_provider_group_names,
             rule_rows=rule_rows,
             dangling_texts=dangling_texts,
             group_names=group_names,

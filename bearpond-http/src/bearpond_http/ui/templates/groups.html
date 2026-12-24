@@ -5,13 +5,13 @@
         <h1>Roles</h1>
         <p class="page-meta">People are put in roles, and rules on the <a class="text-link" href="/admin/access">Access</a> page give roles permissions</p>
     </div>
-    <a class="button primary" href="#add-group">{% include "icons/plus.svg" %}Add a group</a>
+    <a class="button primary" href="#add-group">{% include "icons/plus.svg" %}Add a role</a>
 </div>
 {% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
 <div class="table-card">
     <table>
         <thead>
-            <tr><th>Group</th><th>Description</th><th class="number">Users</th><th class="number">Rules</th><th>Mapped from</th><th class="actions"></th></tr>
+            <tr><th>Role</th><th>Description</th><th class="number">Users</th><th class="number">Rules</th><th>Mapped OIDC groups</th><th class="actions"></th></tr>
         </thead>
         <tbody>
             {% for row in page.rows %}
@@ -20,7 +20,7 @@
                 <td>
                     <form method="post" action="/admin/groups/{{ row.group_name }}/describe" class="inline-edit">
                         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-                        <input name="description" value="{{ row.description }}" placeholder="what the group is for" aria-label="Description of {{ row.group_name }}">
+                        <input name="description" value="{{ row.description }}" placeholder="what the role is for" aria-label="Description of {{ row.group_name }}">
                         <button class="button small">Save</button>
                     </form>
                 </td>
@@ -49,43 +49,43 @@
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="6" class="empty">There are no groups yet.</td></tr>
+            <tr><td colspan="6" class="empty">There are no roles yet.</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
 <div class="panels two">
     <section class="panel" id="add-group">
-        <h2>Add a group</h2>
+        <h2>Add a role</h2>
         <form method="post" action="/admin/groups" class="stack">
             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-            <label class="field"><span>Name</span><input name="group_name" required pattern="[A-Za-z0-9._:\-]+" maxlength="64" placeholder="research"></label>
-            <label class="field"><span>Description</span><input name="description" placeholder="what the group is for"></label>
-            <div><button class="button primary">Add the group</button></div>
+            <label class="field"><span>Role name</span><input name="group_name" required pattern="[A-Za-z0-9._:\-]+" maxlength="64" placeholder="research"></label>
+            <label class="field"><span>Description</span><input name="description" placeholder="what the role is for"></label>
+            <div><button class="button primary">Add role</button></div>
         </form>
     </section>
     <section class="panel">
-        <h2>Map a provider's group</h2>
+        <h2>Map an OIDC group to a role</h2>
         {% if page.provider_names %}
-        <p class="muted">What a provider calls a group becomes a group here, so the rules for it apply whichever way people log in.</p>
+        <p class="muted">Users signing in with an OIDC group claim automatically receive the mapped BearPond role and its permissions.</p>
         <form method="post" action="/admin/groups/map" class="stack">
             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-            <label class="field"><span>Provider</span><select name="provider_name">{% for provider_name in page.provider_names %}<option>{{ provider_name }}</option>{% endfor %}</select></label>
-            <label class="field"><span>Its group</span><input name="provider_group_name" required list="seen-groups" placeholder="what the provider calls it"></label>
+            <label class="field"><span>OIDC provider</span><select name="provider_name">{% for provider_name in page.provider_names %}<option>{{ provider_name }}</option>{% endfor %}</select></label>
+            <label class="field"><span>OIDC group</span><input name="provider_group_name" required list="seen-groups" placeholder="e.g. authentik Admins"></label>
             <datalist id="seen-groups">{% for provider_group in page.provider_group_rows %}<option value="{{ provider_group.provider_group_name }}">{% endfor %}</datalist>
-            <label class="field"><span>Is the group</span><select name="group_name">{% for group_name in page.group_names %}<option>{{ group_name }}</option>{% endfor %}</select></label>
-            <div><button class="button primary">Map it</button></div>
+            <label class="field"><span>Role</span><select name="group_name">{% for group_name in page.group_names %}<option>{{ group_name }}</option>{% endfor %}</select></label>
+            <div><button class="button primary">Map group to role</button></div>
         </form>
         {% else %}
-        <p class="muted">There is no OIDC provider. Add one on the <a class="text-link" href="/admin/access">Access</a> page; until then people log in with accounts of this server and are put in groups on the <a class="text-link" href="/admin/users">Users</a> page.</p>
+        <p class="muted">There is no OIDC provider. Add one on the <a class="text-link" href="/admin/access">Access</a> page; until then people log in with accounts of this server and are put in roles on the <a class="text-link" href="/admin/users">Users</a> page.</p>
         {% endif %}
     </section>
 </div>
 {% if page.provider_group_rows %}
-<div class="section-header"><h2>Groups that providers sent</h2></div>
+<div class="section-header"><h2>OIDC groups seen in logins</h2></div>
 <div class="table-card">
     <table>
-        <thead><tr><th>Provider</th><th>Group</th><th>Last seen in a login</th><th>Mapped to</th></tr></thead>
+        <thead><tr><th>Provider</th><th>OIDC group</th><th>Last seen in a login</th><th>Mapped roles</th><th class="actions">Map to role</th></tr></thead>
         <tbody>
             {% for provider_group in page.provider_group_rows %}
             <tr>
@@ -93,6 +93,15 @@
                 <td><code>{{ provider_group.provider_group_name }}</code></td>
                 <td>{% with when = provider_group.seen_at %}{% include "time.html" %}{% endwith %}</td>
                 <td>{% if provider_group.mapped_to_text %}{{ provider_group.mapped_to_text }}{% else %}<span class="status"><i class="dot dot-amber"></i>not mapped</span>{% endif %}</td>
+                <td class="actions">
+                    <form method="post" action="/admin/groups/map" class="inline-edit">
+                        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+                        <input type="hidden" name="provider_name" value="{{ provider_group.provider_name }}">
+                        <input type="hidden" name="provider_group_name" value="{{ provider_group.provider_group_name }}">
+                        <select name="group_name" aria-label="Role for {{ provider_group.provider_group_name }}">{% for group_name in page.group_names %}<option value="{{ group_name }}">{{ group_name }}</option>{% endfor %}</select>
+                        <button class="button small">Map</button>
+                    </form>
+                </td>
             </tr>
             {% endfor %}
         </tbody>

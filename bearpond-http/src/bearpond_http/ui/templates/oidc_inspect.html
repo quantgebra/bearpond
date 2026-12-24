@@ -27,9 +27,30 @@
         <dt>Email</dt>
         <dd>{% if page.email %}<code>{{ page.email }}</code>{% else %}<span class="muted">none</span>{% endif %}</dd>
         <dt>Provider groups</dt>
-        <dd>{% if page.provider_group_names %}<div class="chips">{% for group_name in page.provider_group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}</div>{% else %}<span class="muted">none</span>{% endif %}</dd>
+        <dd>
+            {% if page.provider_group_names %}
+            <div class="stack">
+                {% for group_name in page.provider_group_names %}
+                <div class="row-buttons">
+                    <span class="chip">{{ group_name }}</span>
+                    {% if shell.head.user and shell.head.user.is_administrator and page.available_role_names %}
+                    <form method="post" action="/admin/access/mappings" class="inline-edit">
+                        <input type="hidden" name="_csrf" value="{{ shell.head.user.csrf_token }}">
+                        <input type="hidden" name="provider_name" value="{{ page.provider_name }}">
+                        <input type="hidden" name="provider_group_name" value="{{ group_name }}">
+                        <select name="group_name" aria-label="Role for {{ group_name }}">{% for role_name in page.available_role_names %}<option value="{{ role_name }}">{{ role_name }}</option>{% endfor %}</select>
+                        <button class="button small">Map to role</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <span class="muted">none</span>
+            {% endif %}
+        </dd>
         <dt>Mapped roles</dt>
-        <dd>{% if page.mapped_role_names %}<div class="chips">{% for role_name in page.mapped_role_names %}<span class="chip">{{ role_name }}</span>{% endfor %}</div>{% else %}<span class="muted">no mapped roles yet — add mappings under Admin → Roles</span>{% endif %}</dd>
+        <dd>{% if page.mapped_role_names %}<div class="chips">{% for role_name in page.mapped_role_names %}<span class="chip">{{ role_name }}</span>{% endfor %}</div>{% else %}<span class="muted">no mapped roles yet — map a group above, on <a class="text-link" href="/admin/access">Admin → Access</a>, or on <a class="text-link" href="/admin/groups">Admin → Roles</a></span>{% endif %}</dd>
     </dl>
 </section>
 {% endif %}

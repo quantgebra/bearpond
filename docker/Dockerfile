@@ -8,7 +8,7 @@
 # optional server.yaml) lives under /data. The container can run as any deployment-time UID:GID via Docker `user:` /
 # `--user` without root, backed by tini and libnss_wrapper.
 
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.13
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
 ARG PACKRAT_URL="https://packrat.quantelligent.ai"

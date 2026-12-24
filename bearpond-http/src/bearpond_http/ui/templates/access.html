@@ -36,7 +36,7 @@
     </table>
     <form method="post" action="/admin/access/rules" class="table-form">
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-        <label class="field"><span>Group</span><select name="group_name">{% for group_name in page.group_names %}<option>{{ group_name }}</option>{% endfor %}</select></label>
+        <label class="field"><span>Role</span><select name="group_name">{% for group_name in page.group_names %}<option>{{ group_name }}</option>{% endfor %}</select></label>
         <label class="field"><span>May</span><select name="permission_name">{% for permission in page.permission_options %}<option value="{{ permission.name }}" title="{{ permission.description }}">{{ permission.label }}{% if not permission.is_per_repository %} (everything){% endif %}</option>{% endfor %}</select></label>
         <label class="field"><span>Repository</span><select name="repo_name"><option value="">every repository</option>{% for repo_name in page.repo_names %}<option>{{ repo_name }}</option>{% endfor %}</select></label>
         <button class="button primary">Add the rule</button>
@@ -57,15 +57,21 @@
             {% for provider in page.provider_rows %}
             <tr>
                 <td><a class="name-cell" href="{{ provider.edit_href }}"><span class="tile">{% include "icons/shield.svg" %}</span><span class="name-stack"><span>{{ provider.label }}</span><span class="muted">{{ provider.provider_name }}</span></span></a></td>
-                <td><code>{{ provider.issuer }}</code><div class="muted">client {{ provider.client_id }}</div></td>
+                <td>
+                    <code>{{ provider.issuer }}</code>
+                    <div class="muted">client {{ provider.client_id }}</div>
+                    {% if provider.last_error_detail %}
+                    <p class="alert alert-error" role="alert">Last OIDC error ({% with when = provider.last_error_at %}{% include "time.html" %}{% endwith %}): {{ provider.last_error_detail }}</p>
+                    {% endif %}
+                </td>
                 <td>{% if provider.is_secret_present %}<span class="status"><i class="dot dot-green"></i>stored</span>{% else %}<span class="status"><i class="dot dot-red"></i>missing</span>{% endif %}</td>
                 <td class="actions">
                     <div class="row-buttons">
                         <a class="button small" href="{{ provider.edit_href }}">Edit</a>
-                        <a class="button small" href="{{ provider.inspect_href }}">Inspect claims</a>
+                        <a class="button small" href="{{ provider.inspect_href }}">Test login &amp; claims</a>
                         <form method="post" action="{{ provider.action_path }}/check">
                             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-                            <button class="button small">Try it</button>
+                            <button class="button small">Check discovery</button>
                         </form>
                         <form method="post" action="{{ provider.action_path }}/delete">
                             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
@@ -80,6 +86,46 @@
         </tbody>
     </table>
 </div>
+
+{% if page.provider_rows %}
+<div class="section-header">
+    <h2>OIDC group → role mappings</h2>
+    <a class="button small" href="/admin/groups">Manage roles</a>
+</div>
+<div class="table-card">
+    <table>
+        <thead><tr><th>Provider</th><th>OIDC group</th><th>Role</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for mapping in page.mapping_rows %}
+            <tr>
+                <td>{{ mapping.provider_name }}</td>
+                <td><code>{{ mapping.provider_group_name }}</code></td>
+                <td><span class="chip">{{ mapping.group_name }}</span></td>
+                <td class="actions">
+                    <form method="post" action="/admin/access/mappings/delete">
+                        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+                        <input type="hidden" name="provider_name" value="{{ mapping.provider_name }}">
+                        <input type="hidden" name="provider_group_name" value="{{ mapping.provider_group_name }}">
+                        <input type="hidden" name="group_name" value="{{ mapping.group_name }}">
+                        <button class="button small danger">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="empty">No OIDC group mappings yet: map a provider group below (or assign users directly on the <a class="text-link" href="/admin/users">Users</a> page).</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <form method="post" action="/admin/access/mappings" class="table-form">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field"><span>Provider</span><select name="provider_name">{% for provider in page.provider_rows %}<option value="{{ provider.provider_name }}">{{ provider.provider_name }}</option>{% endfor %}</select></label>
+        <label class="field"><span>OIDC group</span><input name="provider_group_name" required list="access-seen-groups" placeholder="e.g. authentik Admins"></label>
+        <datalist id="access-seen-groups">{% for seen_group in page.seen_provider_group_names %}<option value="{{ seen_group }}">{% endfor %}</datalist>
+        <label class="field"><span>Role</span><select name="group_name">{% for group_name in page.group_names %}<option value="{{ group_name }}">{{ group_name }}</option>{% endfor %}</select></label>
+        <button class="button primary">Map group to role</button>
+    </form>
+</div>
+{% endif %}
 
 <section class="panel">
     <h2>Logging in</h2>

@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 from joserfc import jwt
-from joserfc.jwk import KeySet, RSAKey
+from joserfc.jwk import KeySet, OctKey, RSAKey
 from sqlalchemy import orm
 from barnowl_auth.apikey import api_key_authentication
 from barnowl_auth.core import user_record
@@ -421,6 +421,9 @@ class InMemoryOidcIdp:
         self.key: RSAKey = RSAKey.generate_key(2048, parameters={"kid": "idp-key", "use": "sig"})
         self.transport: httpx.MockTransport = httpx.MockTransport(self._answer)
         self.jwks_override: object | None = None
+        self.supported_signing_algorithms: list[str] = ["RS256"]
+        self.signing_algorithm: str = "RS256"
+        self.id_token_override: str | None = None
         self._issued_by_code: dict[str, dict[str, str]] = {}
         self._claims_by_code: dict[str, dict[str, object]] = {}
 
@@ -450,6 +453,7 @@ class InMemoryOidcIdp:
                     "jwks_uri": f"{InMemoryOidcIdp.ISSUER}/jwks",
                     "end_session_endpoint": f"{InMemoryOidcIdp.ISSUER}/logout",
                     "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+                    "id_token_signing_alg_values_supported": list(self.supported_signing_algorithms),
                 },
             )
         elif path == "/jwks":
@@ -482,16 +486,24 @@ class InMemoryOidcIdp:
         elif challenge != issued["challenge"] or form["redirect_uri"][0] != issued["redirect_uri"]:
             response = httpx.Response(400, json={"error": "invalid_grant"})
         else:
-            now_seconds: int = int(time.time())
-            claims: dict[str, object] = {
-                "iss": InMemoryOidcIdp.ISSUER,
-                "aud": InMemoryOidcIdp.CLIENT_ID,
-                "exp": now_seconds + 300,
-                "iat": now_seconds,
-                "nonce": issued["nonce"],
-                **self._claims_by_code[code],
-            }
-            id_token: str = jwt.encode({"alg": "RS256", "kid": "idp-key"}, claims, self.key)
+            id_token: str
+            if self.id_token_override is not None:
+                id_token = self.id_token_override
+            else:
+                now_seconds: int = int(time.time())
+                claims: dict[str, object] = {
+                    "iss": InMemoryOidcIdp.ISSUER,
+                    "aud": InMemoryOidcIdp.CLIENT_ID,
+                    "exp": now_seconds + 300,
+                    "iat": now_seconds,
+                    "nonce": issued["nonce"],
+                    **self._claims_by_code[code],
+                }
+                if self.signing_algorithm == "HS256":
+                    symmetric_key: OctKey = OctKey.import_key(InMemoryOidcIdp.CLIENT_SECRET.encode("utf-8"))
+                    id_token = jwt.encode({"alg": "HS256"}, claims, symmetric_key)
+                else:
+                    id_token = jwt.encode({"alg": self.signing_algorithm, "kid": "idp-key"}, claims, self.key)
             response = httpx.Response(200, json={"id_token": id_token})
         return response
 
@@ -676,3 +688,71 @@ def test_14_an_oidc_provider_without_jwks_signing_keys_is_flagged_by_try_it_insp
     assert login_finish.headers["location"].startswith("/login?error=failed")
     assert try_it_fixed.status_code == 200
     assert "The provider can be used." in try_it_fixed.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_group_to_role_mapping(
+    admin: httpx.Client, enforced_server: server_module.Server, enforced_url: str
+) -> None:
+    idp: InMemoryOidcIdp = InMemoryOidcIdp()
+    idp.supported_signing_algorithms = ["RS256", "HS256"]
+    idp.jwks_override = {}
+    idp.signing_algorithm = "HS256"
+    enforced_server.auth.providers = oidc_providers.OidcProviders(idp.transport)
+    bob_claims: dict[str, object] = {
+        "sub": "bob-sub-1",
+        "preferred_username": "bob",
+        "name": "Bob Authentik",
+        "groups": ["authentik Admins"],
+    }
+
+    added_provider: httpx.Response = post_form(
+        admin,
+        "/admin/access/providers/new",
+        "/admin/access/providers",
+        {
+            "provider_name": "authentik",
+            "label": "Authentik",
+            "issuer": InMemoryOidcIdp.ISSUER,
+            "client_id": InMemoryOidcIdp.CLIENT_ID,
+            "secret": InMemoryOidcIdp.CLIENT_SECRET,
+            "scopes_text": "openid profile email",
+            "groups_claim": "groups",
+            "username_claim": "preferred_username",
+            "name_claim": "name",
+            "email_claim": "email",
+            "logout": "standard",
+        },
+    )
+    assert added_provider.status_code == 303
+
+    # a 5-part JWE token fails login cleanly and displays an actionable diagnostic right on /admin/access
+    idp.id_token_override = "eyJhbGciOiJSU0EtT0FFUCJ9.key.iv.ciphertext.tag"
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as bob_browser:
+        jwe_start: httpx.Response = bob_browser.get("/auth/oidc/authentik/login")
+        jwe_callback: str = idp.approve(jwe_start.headers["location"], bob_claims)
+        jwe_finish: httpx.Response = bob_browser.get(f"/auth/oidc/authentik/callback?{urlparse(jwe_callback).query}")
+    access_with_error: httpx.Response = admin.get("/admin/access")
+
+    # clearing Encryption Key leaves Authentik's default HS256 + {} JWKS, which logs in and maps right on /admin/access
+    idp.id_token_override = None
+    mapped_on_access: httpx.Response = post_form(
+        admin,
+        "/admin/access",
+        "/admin/access/mappings",
+        {"provider_name": "authentik", "provider_group_name": "authentik Admins", "group_name": "administrators"},
+    )
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as bob_browser:
+        hs_start: httpx.Response = bob_browser.get("/auth/oidc/authentik/login")
+        hs_callback: str = idp.approve(hs_start.headers["location"], bob_claims)
+        hs_finish: httpx.Response = bob_browser.get(f"/auth/oidc/authentik/callback?{urlparse(hs_callback).query}")
+        bob_admin_access: httpx.Response = bob_browser.get("/admin/access")
+
+    assert jwe_finish.status_code == 303
+    assert "Last OIDC error" in access_with_error.text
+    assert "encrypted (JWE) id token" in access_with_error.text
+    assert mapped_on_access.status_code == 303
+    assert hs_finish.status_code == 303
+    assert bob_admin_access.status_code == 200
+    assert "authentik Admins" in bob_admin_access.text
+    assert "Last OIDC error" not in bob_admin_access.text

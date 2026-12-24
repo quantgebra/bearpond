@@ -16,6 +16,7 @@ from barnowl_auth.oidc import oidc_provider_record
 from barnowl_auth.oidc import oidc_provider_settings
 from barnowl_http import oidc_login_flow
 from barnowl_rbac import role_mapping_record
+from barnowl_rbac import role_record
 from sqlalchemy import orm
 from starlette.status import (
     HTTP_204_NO_CONTENT,
@@ -194,6 +195,7 @@ class OidcInspectModel(BaseModel):
     email: str | None = None
     provider_group_names: list[str] = []
     mapped_role_names: list[str] = []
+    available_role_names: list[str] = []
     error_detail: str | None = None
 
 
@@ -457,6 +459,9 @@ class AuthRouter:
             mapped_role_names = role_mapping_record.RoleMappingRecord.get_mapped_role_names(
                 services.session, provider_record.provider_id, outcome.identity.provider_group_names
             )
+        available_role_names: list[str] = []
+        for role in role_record.RoleRecord.get_all(services.session):
+            available_role_names.append(role.role_name)
         model: OidcInspectModel = OidcInspectModel(
             is_ok=True,
             provider_name=resolved_name,
@@ -468,6 +473,7 @@ class AuthRouter:
             email=outcome.identity.email,
             provider_group_names=outcome.identity.provider_group_names,
             mapped_role_names=mapped_role_names,
+            available_role_names=available_role_names,
         )
         return self._send_oidc_inspect_response(request, services, model, 200)
 
