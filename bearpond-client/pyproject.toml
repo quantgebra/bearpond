@@ -15,6 +15,9 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.urls]
+Repository = "https://github.com/quantgebra/bearpond"
+
 [project.optional-dependencies]
 dev = [
     "bearpond-server",

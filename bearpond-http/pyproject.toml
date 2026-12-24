@@ -24,6 +24,9 @@ dependencies = [
     "pydantic>=2.6",
 ]
 
+[project.urls]
+Repository = "https://github.com/quantgebra/bearpond"
+
 [project.scripts]
 bearpond-http = "bearpond_http.cli:main"
 

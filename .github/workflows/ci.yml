@@ -1,13 +1,15 @@
-name: CI
+name: CI and Publish
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+    tags: ["v*"]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -44,11 +46,15 @@ jobs:
       - name: Run tests
         run: python -m pytest
 
-  build:
+  build-and-publish:
     needs: [test]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
@@ -62,12 +68,19 @@ jobs:
             cmp NOTICE "$package/NOTICE"
           done
 
-      - name: Build distributions
-        run: |
-          python -m pip install build
-          for package in bearpond-protocol bearpond-server bearpond-http bearpond-client; do
-            python -m build --outdir dist "$package"
-          done
+      - name: Install build and publish tools
+        run: python -m pip install build twine
+
+      - name: Build distributions (PR check)
+        if: "!((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))"
+        run: python scripts/ci_publish_pypi.py --dist-dir dist
+
+      - name: Stamp, build, and publish packages to PackRat
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          PACKRAT_URL: https://packrat.quantelligent.ai
+          PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+        run: python scripts/ci_publish_pypi.py --dist-dir dist --publish
 
       - uses: actions/upload-artifact@v7
         with:

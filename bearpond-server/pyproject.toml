@@ -20,6 +20,9 @@ dependencies = [
     "PyYAML>=6.0",
 ]
 
+[project.urls]
+Repository = "https://github.com/quantgebra/bearpond"
+
 [project.optional-dependencies]
 postgres = [
     "barnowl-auth[postgres]>=0.1.0.dev0",

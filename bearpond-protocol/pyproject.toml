@@ -12,6 +12,9 @@ license-files = ["LICENSE", "NOTICE"]
 readme = "README.md"
 dependencies = ["pydantic>=2.6"]
 
+[project.urls]
+Repository = "https://github.com/quantgebra/bearpond"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
