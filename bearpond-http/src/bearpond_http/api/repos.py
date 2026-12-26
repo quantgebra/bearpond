@@ -47,3 +47,14 @@ def create_repository(
 ) -> types.RepositoryInfo:
     server.create_repository(session, request.name)
     return types.RepositoryInfo(name=request.name)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+@router.delete("/{repo_name}", status_code=204)
+def delete_repository(
+    repo_name: str,
+    found: token_auth_gate.RequestAuth = Depends(dependencies.require_admin),
+    session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    server: server_module.Server = Depends(dependencies.get_server),
+) -> None:
+    server.delete_repository(session, repo_name)

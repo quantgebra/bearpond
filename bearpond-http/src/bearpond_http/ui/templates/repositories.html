@@ -5,8 +5,12 @@
         <h1>Repositories</h1>
         <p class="page-meta">Total {{ page.repository_count }}<span class="meta-separator">|</span>{{ page.file_count }} files<span class="meta-separator">|</span>{{ page.size_text }}</p>
     </div>
-    <a class="button" href="/skills/bearpond-server.zip">{% include "icons/download.svg" %}Server skill</a>
+    <div class="row-buttons">
+        <a class="button" href="/skills/bearpond-server.zip">{% include "icons/download.svg" %}Server skill</a>
+        {% if page.is_administrator %}<a class="button primary" href="#create-repository">{% include "icons/plus.svg" %}New repository</a>{% endif %}
+    </div>
 </div>
+{% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
 <div class="stats">
     <div class="stat stat-lead"><span class="stat-label">Repositories</span><span class="stat-value">{{ page.repository_count }}</span></div>
     <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>Files</span><span class="stat-value">{{ page.file_count }}</span></div>
@@ -32,9 +36,20 @@
                 <td>{% if row.short_commit_hash %}<code class="hash">{{ row.short_commit_hash }}</code>{% else %}<span class="muted">none</span>{% endif %}</td>
             </tr>
             {% else %}
-            <tr><td colspan="6" class="empty">{% if page.query %}No repository has “{{ page.query }}” in its name.{% else %}There are no repositories yet. Make one with <code>bearpond repo-create SERVER/NAME</code>.{% endif %}</td></tr>
+            <tr><td colspan="6" class="empty">{% if page.query %}No repository has “{{ page.query }}” in its name.{% elif page.is_administrator %}There are no repositories yet. Create one below or with <code>bearpond repo-create SERVER/NAME</code>.{% else %}There are no repositories yet.{% endif %}</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
+{% if page.is_administrator %}
+<section class="panel narrow-panel" id="create-repository">
+    <h2>Create a repository</h2>
+    <p class="muted">Letters, digits, hyphens and underscores, starting with a letter or digit.</p>
+    <form method="post" action="/repositories" class="form-grid">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field"><span>Repository name</span><input name="repo_name" value="{{ page.new_repo_name }}" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="128" placeholder="equities-daily"></label>
+        <div><button class="button primary">Create repository</button></div>
+    </form>
+</section>
+{% endif %}
 {% endblock %}

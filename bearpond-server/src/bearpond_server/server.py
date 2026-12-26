@@ -4,6 +4,7 @@ import sqlalchemy
 from sqlalchemy import orm
 
 from bearpond_protocol import types
+from . import auth_services
 from . import commit_record
 from . import config
 from . import object_record
@@ -12,6 +13,7 @@ from . import repo_record
 from . import repository
 from . import server_auth
 from . import server_database
+from . import transaction_record
 
 
 # ======================================================================================================================
@@ -71,6 +73,28 @@ class Server:
         # create the repo, register it, and hand back the repository over the session that it was made in
         repo_record.RepoRecord.register(session, name)
         return repository.Repository(name, session, self.object_store)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def delete_repository(self, session: orm.Session, name: str) -> None:
+        # ensure the name matches our rules
+        if not self._REPO_NAME.match(name):
+            raise repository.RepositoryNotFoundError(f"invalid repository name: {name}")
+
+        # serialize against concurrent commits and lock the repository row before removing its dependents
+        with repository.commit_lock:
+            locked_repo: repo_record.RepoRecord | None = repo_record.RepoRecord.get_locked_by_name(session, name)
+            if locked_repo is None:
+                raise repository.RepositoryNotFoundError(f"unknown repository: {name}")
+
+            # delete child rows in foreign-key order while leaving server-wide content-addressed objects intact
+            transaction_record.TransactionRecord.delete_by_repo(session, name)
+            object_record.ObjectRecord.delete_by_repo(session, name)
+            commit_record.CommitRecord.delete_by_repo(session, name)
+            repo_record.RepoRecord.delete_by_name(session, name)
+
+            # drop any role rules that were scoped specifically to the deleted repository
+            services: auth_services.AuthServices = self.auth.bind(session)
+            services.settings.remove_subject_grants(session, server_auth.SUBJECT_KIND_REPOSITORY, name)
 
     # ------------------------------------------------------------------------------------------------------------------
     def list_repositories(self, session: orm.Session) -> list[str]:

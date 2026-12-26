@@ -389,6 +389,12 @@ class ObjectRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def delete_by_repo(session: orm.Session, repo_name: str) -> None:
+        statement: sqlalchemy.Delete = sqlalchemy.delete(ObjectRecord).where(ObjectRecord.repo_name == repo_name)
+        session.execute(statement)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def _get_position_function(session: orm.Session) -> Callable[..., sqlalchemy.ColumnElement]:
         # where a text is first found in another, 0 for nowhere, which the databases call different things
         position: Callable[..., sqlalchemy.ColumnElement] = sqlalchemy.func.instr

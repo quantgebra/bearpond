@@ -95,6 +95,14 @@ class TransactionUploadedFileRecord(base.Base):
             )
         )
 
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def delete_by_repo(session: orm.Session, repo_name: str) -> None:
+        statement: sqlalchemy.Delete = sqlalchemy.delete(TransactionUploadedFileRecord).where(
+            TransactionUploadedFileRecord.repo_name == repo_name
+        )
+        session.execute(statement)
+
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================

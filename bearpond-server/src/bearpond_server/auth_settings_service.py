@@ -92,6 +92,37 @@ class AuthSettingsService:
         self._current_config.config = new_config
 
     # ------------------------------------------------------------------------------------------------------------------
+    def remove_subject_grants(self, session: orm.Session, subject_kind: str, subject: str) -> None:
+        has_removed_grants: bool = False
+        kept_rules: list[grant_rule.GrantRule] = []
+        for rule in self._current_config.config.rules:
+            kept_grants: list[grant.Grant] = []
+            for each_grant in rule.grants:
+                is_matching_subject: bool = (
+                    each_grant.subject_kind == subject_kind and each_grant.subject == subject
+                )
+                if is_matching_subject:
+                    has_removed_grants = True
+                else:
+                    kept_grants.append(each_grant)
+            if kept_grants:
+                kept_rule: grant_rule.GrantRule = grant_rule.GrantRule(role_name=rule.role_name, grants=kept_grants)
+                kept_rules.append(kept_rule)
+
+        if has_removed_grants:
+            current_settings: auth_config.StoredAuthSettings = auth_config.StoredAuthSettings(
+                session_duration_minutes=self._current_config.config.session_duration_minutes,
+                is_local_enabled=self._current_config.config.is_local_enabled,
+            )
+            new_config: auth_config.AuthConfig = self._current_config.config.with_settings(
+                current_settings, kept_rules
+            )
+            self._ensure_roles_of(session, kept_rules)
+            auth_settings_record.AuthSettingsRecord.save_stored_settings(session, current_settings)
+            grant_rule_record.GrantRuleRecord.replace_all(session, kept_rules)
+            self._current_config.config = new_config
+
+    # ------------------------------------------------------------------------------------------------------------------
     def find_dangling_grants(self) -> list[DanglingGrant]:
         result: list[DanglingGrant] = []
         for rule in self._current_config.config.rules:

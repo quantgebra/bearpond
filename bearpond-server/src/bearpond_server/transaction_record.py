@@ -97,6 +97,17 @@ class TransactionRecord(base.Base):
             )
         )
 
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def delete_by_repo(session: orm.Session, repo_name: str) -> None:
+        # child rows referring to any transaction of the repository go first
+        transaction_declared_file_record.TransactionDeclaredFileRecord.delete_by_repo(session, repo_name)
+        transaction_uploaded_file_record.TransactionUploadedFileRecord.delete_by_repo(session, repo_name)
+        statement: sqlalchemy.Delete = sqlalchemy.delete(TransactionRecord).where(
+            TransactionRecord.repo_name == repo_name
+        )
+        session.execute(statement)
+
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================

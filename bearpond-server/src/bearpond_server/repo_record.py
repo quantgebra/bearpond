@@ -46,6 +46,13 @@ class RepoRecord(base.Base):
             session.add(RepoRecord(name=name))
             session.flush()
 
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def delete_by_name(session: orm.Session, name: str) -> None:
+        statement: sqlalchemy.Delete = sqlalchemy.delete(RepoRecord).where(RepoRecord.name == name)
+        session.execute(statement)
+        session.flush()
+
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================

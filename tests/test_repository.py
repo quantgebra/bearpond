@@ -5,12 +5,16 @@ from sqlalchemy import orm
 
 import conftest
 from bearpond_protocol import types
+from bearpond_server import auth_services
 from bearpond_server import config
 from bearpond_server import commit_record
 from bearpond_server import object_record
 from bearpond_server import repository
 from bearpond_server import server as server_module
+from bearpond_server import server_auth
 from bearpond_server import transaction
+from bearpond_server.permissions import grant
+from bearpond_server.permissions import grant_rule
 
 HIVE_PATH = "year=2024/month=01/part.parquet"
 CONTENT = b"fake parquet bytes"
@@ -258,3 +262,85 @@ def test_revert_creates_a_new_commit_chained_to_head(repo: repository.Repository
     records: list[types.CommitRecord] = commit_record.CommitRecord.get_all_commits(repo.session, repo.name)
     assert len(records) == 3
     assert records[2].parent_commit_hash == records[1].commit_hash
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_delete_repository_cleans_metadata_transactions_and_grants_while_preserving_shared_objects(
+    server_slot: conftest.ServerSlot,
+) -> None:
+    srv: server_module.Server = server_slot.current
+    srv.auth.start()
+    shared_bytes: bytes = b"shared parquet payload across two repositories"
+    inflight_bytes: bytes = b"uncommitted staging payload"
+
+    with orm.Session(srv.engine, expire_on_commit=False) as session:
+        alpha_repo: repository.Repository = srv.create_repository(session, "alpha")
+        beta_repo: repository.Repository = srv.create_repository(session, "beta")
+        session.commit()
+
+        # commit identical content to both repositories so they share the content-addressed object
+        conftest.commit_files(alpha_repo, {HIVE_PATH: shared_bytes})
+        conftest.commit_files(beta_repo, {HIVE_PATH: shared_bytes})
+
+        # leave an open transaction with declared and uploaded files on alpha
+        inflight_meta: types.FileMetadata = conftest.file_meta("year=2024/month=02/part.parquet", inflight_bytes)
+        open_txn: transaction.Transaction = alpha_repo.begin_transaction(
+            types.TransactionManifest(added=[inflight_meta])
+        )
+        conftest.upload_bytes(alpha_repo, open_txn, inflight_meta.path, inflight_bytes)
+
+        # attach a per-repository grant rule targeting alpha alongside a global rule
+        services: auth_services.AuthServices = srv.auth.bind(session)
+        custom_rules: list[grant_rule.GrantRule] = [
+            grant_rule.GrantRule(
+                role_name="viewers",
+                grants=[
+                    grant.Grant(
+                        permission=server_auth.PERMISSION_READ,
+                        subject="alpha",
+                        subject_kind=server_auth.SUBJECT_KIND_REPOSITORY,
+                    ),
+                    grant.Grant(
+                        permission=server_auth.PERMISSION_READ,
+                        subject="beta",
+                        subject_kind=server_auth.SUBJECT_KIND_REPOSITORY,
+                    ),
+                ],
+            ),
+            grant_rule.GrantRule(
+                role_name=server_auth.ADMINISTRATORS_ROLE,
+                grants=[grant.Grant(permission=server_auth.PERMISSION_ADMIN)],
+            ),
+        ]
+        services.settings.replace_rules(session, custom_rules)
+        session.commit()
+
+        # delete alpha and verify unknown or invalid names are refused
+        srv.delete_repository(session, "alpha")
+        session.commit()
+
+        assert srv.list_repositories(session) == ["beta"]
+        with pytest.raises(repository.RepositoryNotFoundError, match="unknown repository: alpha"):
+            srv.get_repository(session, "alpha")
+        with pytest.raises(repository.RepositoryNotFoundError, match="unknown repository: alpha"):
+            srv.delete_repository(session, "alpha")
+        with pytest.raises(repository.RepositoryNotFoundError, match="invalid repository name"):
+            srv.delete_repository(session, "../bad")
+
+        # beta still reads the shared object, alpha's grant was pruned, and recreating alpha starts empty at seq 0
+        beta_meta: types.FileMetadata | None = object_record.ObjectRecord.get_file_by_path(session, "beta", HIVE_PATH)
+        assert beta_meta is not None
+        beta_loaded: bytes = srv.object_store.read_raw_bytes(beta_meta.sha256, session)
+        assert beta_loaded == shared_bytes
+        remaining_subjects: list[str | None] = []
+        for rule in srv.auth.current_config.config.rules:
+            for each_grant in rule.grants:
+                remaining_subjects.append(each_grant.subject)
+        assert "alpha" not in remaining_subjects
+        assert "beta" in remaining_subjects
+
+        recreated: repository.Repository = srv.create_repository(session, "alpha")
+        session.commit()
+        assert recreated.get_current_seq() == 0
+        assert commit_record.CommitRecord.get_all_commits(session, "alpha") == []
+        assert object_record.ObjectRecord.get_live_files_by_path(session, "alpha") == {}

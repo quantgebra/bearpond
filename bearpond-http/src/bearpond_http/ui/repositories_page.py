@@ -1,14 +1,17 @@
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import orm
+from starlette.status import HTTP_303_SEE_OTHER
 
 from bearpond_protocol import types
 from bearpond_server import auth_services
 from bearpond_server import commit_record
 from bearpond_server import object_record
+from bearpond_server import repository
+from bearpond_server import server as server_module
 from bearpond_server import server_auth
 from .. import token_auth_gate
 from ..api import dependencies
@@ -59,6 +62,10 @@ class RepositoriesModel(BaseModel):
     file_count: int
     size_text: str
     committed_at: str | None
+    is_administrator: bool
+    csrf_token: str
+    new_repo_name: str
+    error_message: str | None
 
 
 # ======================================================================================================================
@@ -169,6 +176,10 @@ class RepositoryModel(BaseModel):
     next_page_href: str | None
     recent_commits: list[CommitRow]
     commits_href: str
+    is_administrator: bool
+    csrf_token: str
+    delete_action_path: str
+    error_message: str | None
 
 
 # ======================================================================================================================
@@ -273,8 +284,12 @@ class RepositoriesPage(page_resource.PageResource):
     # ------------------------------------------------------------------------------------------------------------------
     def add_routes(self, router: APIRouter) -> None:
         router.add_api_route("/repositories", self.show_repositories, methods=["GET"], response_class=HTMLResponse)
+        router.add_api_route("/repositories", self.create_repository, methods=["POST"], response_class=HTMLResponse)
         router.add_api_route(
             "/repositories/{repo_name}", self.show_repository, methods=["GET"], response_class=HTMLResponse
+        )
+        router.add_api_route(
+            "/repositories/{repo_name}/delete", self.delete_repository, methods=["POST"], response_class=HTMLResponse
         )
         router.add_api_route(
             "/repositories/{repo_name}/commits", self.show_commits, methods=["GET"], response_class=HTMLResponse
@@ -291,43 +306,53 @@ class RepositoriesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        # the repositories that the person may read, whose name has what was searched for in it, with the size and the
-        # last commit of each; the totals are over all of them, not only the ones the search kept
         found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
-        all_rows: list[RepositoryRow] = []
-        for repo_name in dependencies.get_server(request).list_repositories(session):
-            if found.actor.can(server_auth.PERMISSION_READ, repo_name):
-                row: RepositoryRow = self._make_repository_row(session, repo_name)
-                all_rows.append(row)
+        return self._send_repositories(request, services, session, found, query, "", None, 200)
 
-        # the search only narrows the table
-        shown_rows: list[RepositoryRow] = []
-        for row in all_rows:
-            if query.lower() in row.name.lower():
-                shown_rows.append(row)
-
-        # the totals, and the newest of the last commits, for the cards above the table
-        file_count: int = 0
-        byte_count: int = 0
-        committed_at: str | None = None
-        for row in all_rows:
-            file_count += row.file_count
-            byte_count += row.byte_count
-            if row.committed_at is not None and (committed_at is None or row.committed_at > committed_at):
-                committed_at = row.committed_at
-
-        model: RepositoriesModel = RepositoriesModel(
-            query=query,
-            rows=shown_rows,
-            repository_count=len(all_rows),
-            file_count=file_count,
-            size_text=format_size(byte_count),
-            committed_at=committed_at,
-        )
-        head: page_renderer.PageHead = self._make_head(
-            services, found, "Repositories", "repositories", [page_renderer.Crumb(label="Repositories")]
-        )
-        return self._send("repositories", head, model)
+    # ------------------------------------------------------------------------------------------------------------------
+    def create_repository(
+        self,
+        request: Request,
+        csrf_token: str = Form("", alias="_csrf"),
+        repo_name: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        cleaned_name: str = repo_name.strip()
+        response: Response
+        if cleaned_name:
+            try:
+                dependencies.get_server(request).create_repository(session, cleaned_name)
+                response = RedirectResponse(
+                    RepositoriesPage.make_repository_href(cleaned_name), status_code=HTTP_303_SEE_OTHER
+                )
+            except repository.InvalidRepositoryNameError:
+                session.rollback()
+                error_text: str = (
+                    f'"{cleaned_name}" is not a valid repository name. '
+                    "Use letters, digits, hyphens and underscores, starting with a letter or digit."
+                )
+                response = self._send_repositories(
+                    request, services, session, found, "", cleaned_name, error_text, 400
+                )
+            except repository.RepositoryExistsError:
+                session.rollback()
+                response = self._send_repositories(
+                    request,
+                    services,
+                    session,
+                    found,
+                    "",
+                    cleaned_name,
+                    f'There is already a repository named "{cleaned_name}".',
+                    409,
+                )
+        else:
+            response = self._send_repositories(
+                request, services, session, found, "", "", "Enter a repository name.", 400
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_repository(
@@ -339,62 +364,43 @@ class RepositoriesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        # one repository as it is now: the directories and files under the directory that is browsed, a page of files
-        # at a time, and the latest commits
         found: token_auth_gate.RequestAuth = self._require_repository_reader(request, services, session, repo_name)
-        directory_path = directory_path.strip("/")
-        prefix: str = f"{directory_path}/" if directory_path else ""
-        directory_page: object_record.DirectoryPage = object_record.ObjectRecord.get_directory_page(
-            session, repo_name, prefix, _FILES_PER_PAGE, cursor
-        )
-        if directory_path and not directory_page.files and not directory_page.directories:
-            raise page_resource.PageRefusedError(404, f"There is no directory {directory_path} in {repo_name}.")
+        return self._send_repository(services, session, found, repo_name, directory_path, cursor, None, 200)
 
-        # the rows of the directories and files under the directory
-        repository_href: str = RepositoriesPage.make_repository_href(repo_name)
-        directories: list[DirectoryRow] = []
-        for directory_name in directory_page.directories:
-            directory_href: str = f"{repository_href}?path={quote_path(directory_name)}"
-            directories.append(DirectoryRow(name=directory_name[len(prefix) :], href=directory_href))
-        files: list[FileRow] = []
-        for file in directory_page.files:
-            file_row: FileRow = RepositoriesPage.make_file_row(repo_name, file, prefix)
-            files.append(file_row)
-        next_page_href: str | None = None
-        if directory_page.next_cursor is not None:
-            next_cursor: str = quote_path(directory_page.next_cursor)
-            next_page_href = f"{repository_href}?path={quote_path(directory_path)}&cursor={next_cursor}"
+    # ------------------------------------------------------------------------------------------------------------------
+    def delete_repository(
+        self,
+        request: Request,
+        repo_name: str,
+        csrf_token: str = Form("", alias="_csrf"),
+        confirm_name: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        server: server_module.Server = dependencies.get_server(request)
+        if repo_name not in server.list_repositories(session):
+            raise page_resource.PageRefusedError(404, f"There is no repository named {repo_name}.")
 
-        # the latest commits, and the version that the repository is at
-        commit_page: types.CommitSummaryHistoryPage = commit_record.CommitRecord.get_commit_summary_page(
-            session, repo_name, _RECENT_COMMIT_COUNT
-        )
-        recent_commits: list[CommitRow] = []
-        for commit in commit_page.records:
-            commit_row: CommitRow = RepositoriesPage.make_commit_row(repo_name, commit)
-            recent_commits.append(commit_row)
-        summary: RepositoryRow = self._make_repository_row(session, repo_name)
-
-        model: RepositoryModel = RepositoryModel(
-            name=repo_name,
-            seq=summary.seq,
-            file_count=summary.file_count,
-            size_text=summary.size_text,
-            committed_at=summary.committed_at,
-            short_commit_hash=summary.short_commit_hash,
-            path_crumbs=RepositoriesPage.make_path_crumbs(repo_name, directory_path),
-            directories=directories,
-            files=files,
-            next_page_href=next_page_href,
-            recent_commits=recent_commits,
-            commits_href=f"{repository_href}/commits",
-        )
-        crumbs: list[page_renderer.Crumb] = [
-            page_renderer.Crumb(label="Repositories", href="/repositories"),
-            page_renderer.Crumb(label=repo_name),
-        ]
-        head: page_renderer.PageHead = self._make_head(services, found, repo_name, "repositories", crumbs)
-        return self._send("repository", head, model)
+        response: Response
+        if confirm_name.strip() == repo_name:
+            try:
+                server.delete_repository(session, repo_name)
+            except repository.RepositoryNotFoundError as error:
+                raise page_resource.PageRefusedError(404, f"There is no repository named {repo_name}.") from error
+            response = RedirectResponse("/repositories", status_code=HTTP_303_SEE_OTHER)
+        else:
+            response = self._send_repository(
+                services,
+                session,
+                found,
+                repo_name,
+                "",
+                None,
+                f'Type "{repo_name}" to confirm deleting this repository.',
+                400,
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_commits(
@@ -501,6 +507,59 @@ class RepositoriesPage(page_resource.PageResource):
         return self._send("commit", head, model)
 
     # ------------------------------------------------------------------------------------------------------------------
+    def _send_repositories(
+        self,
+        request: Request,
+        services: auth_services.AuthServices,
+        session: orm.Session,
+        found: token_auth_gate.RequestAuth,
+        query: str,
+        new_repo_name: str,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        # the repositories that the person may read, whose name has what was searched for in it, with the size and the
+        # last commit of each; the totals are over all of them, not only the ones the search kept
+        all_rows: list[RepositoryRow] = []
+        for repo_name in dependencies.get_server(request).list_repositories(session):
+            if found.actor.can(server_auth.PERMISSION_READ, repo_name):
+                row: RepositoryRow = self._make_repository_row(session, repo_name)
+                all_rows.append(row)
+
+        # the search only narrows the table
+        shown_rows: list[RepositoryRow] = []
+        for row in all_rows:
+            if query.lower() in row.name.lower():
+                shown_rows.append(row)
+
+        # the totals, and the newest of the last commits, for the cards above the table
+        file_count: int = 0
+        byte_count: int = 0
+        committed_at: str | None = None
+        for row in all_rows:
+            file_count += row.file_count
+            byte_count += row.byte_count
+            if row.committed_at is not None and (committed_at is None or row.committed_at > committed_at):
+                committed_at = row.committed_at
+
+        head: page_renderer.PageHead = self._make_head(
+            services, found, "Repositories", "repositories", [page_renderer.Crumb(label="Repositories")]
+        )
+        model: RepositoriesModel = RepositoriesModel(
+            query=query,
+            rows=shown_rows,
+            repository_count=len(all_rows),
+            file_count=file_count,
+            size_text=format_size(byte_count),
+            committed_at=committed_at,
+            is_administrator=head.user.is_administrator if head.user is not None else False,
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            new_repo_name=new_repo_name,
+            error_message=error_message,
+        )
+        return self._send("repositories", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
     def _make_repository_row(self, session: orm.Session, repo_name: str) -> RepositoryRow:
         # the version a repository is at, how much is in it now, and its last commit
         seq: int = commit_record.CommitRecord.get_current_seq(session, repo_name)
@@ -532,6 +591,80 @@ class RepositoriesPage(page_resource.PageResource):
         if repo_name not in dependencies.get_server(request).list_repositories(session):
             raise page_resource.PageRefusedError(404, f"There is no repository named {repo_name}.")
         return found
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _send_repository(
+        self,
+        services: auth_services.AuthServices,
+        session: orm.Session,
+        found: token_auth_gate.RequestAuth,
+        repo_name: str,
+        directory_path: str,
+        cursor: str | None,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        # one repository as it is now: the directories and files under the directory that is browsed, a page of files
+        # at a time, and the latest commits
+        cleaned_directory_path: str = directory_path.strip("/")
+        prefix: str = f"{cleaned_directory_path}/" if cleaned_directory_path else ""
+        directory_page: object_record.DirectoryPage = object_record.ObjectRecord.get_directory_page(
+            session, repo_name, prefix, _FILES_PER_PAGE, cursor
+        )
+        if cleaned_directory_path and not directory_page.files and not directory_page.directories:
+            raise page_resource.PageRefusedError(
+                404, f"There is no directory {cleaned_directory_path} in {repo_name}."
+            )
+
+        # the rows of the directories and files under the directory
+        repository_href: str = RepositoriesPage.make_repository_href(repo_name)
+        directories: list[DirectoryRow] = []
+        for directory_name in directory_page.directories:
+            directory_href: str = f"{repository_href}?path={quote_path(directory_name)}"
+            directories.append(DirectoryRow(name=directory_name[len(prefix) :], href=directory_href))
+        files: list[FileRow] = []
+        for file in directory_page.files:
+            file_row: FileRow = RepositoriesPage.make_file_row(repo_name, file, prefix)
+            files.append(file_row)
+        next_page_href: str | None = None
+        if directory_page.next_cursor is not None:
+            next_cursor: str = quote_path(directory_page.next_cursor)
+            next_page_href = f"{repository_href}?path={quote_path(cleaned_directory_path)}&cursor={next_cursor}"
+
+        # the latest commits, and the version that the repository is at
+        commit_page: types.CommitSummaryHistoryPage = commit_record.CommitRecord.get_commit_summary_page(
+            session, repo_name, _RECENT_COMMIT_COUNT
+        )
+        recent_commits: list[CommitRow] = []
+        for commit in commit_page.records:
+            commit_row: CommitRow = RepositoriesPage.make_commit_row(repo_name, commit)
+            recent_commits.append(commit_row)
+        summary: RepositoryRow = self._make_repository_row(session, repo_name)
+
+        crumbs: list[page_renderer.Crumb] = [
+            page_renderer.Crumb(label="Repositories", href="/repositories"),
+            page_renderer.Crumb(label=repo_name),
+        ]
+        head: page_renderer.PageHead = self._make_head(services, found, repo_name, "repositories", crumbs)
+        model: RepositoryModel = RepositoryModel(
+            name=repo_name,
+            seq=summary.seq,
+            file_count=summary.file_count,
+            size_text=summary.size_text,
+            committed_at=summary.committed_at,
+            short_commit_hash=summary.short_commit_hash,
+            path_crumbs=RepositoriesPage.make_path_crumbs(repo_name, cleaned_directory_path),
+            directories=directories,
+            files=files,
+            next_page_href=next_page_href,
+            recent_commits=recent_commits,
+            commits_href=f"{repository_href}/commits",
+            is_administrator=head.user.is_administrator if head.user is not None else False,
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            delete_action_path=f"{repository_href}/delete",
+            error_message=error_message,
+        )
+        return self._send("repository", head, model, status_code)
 
 
 # ----------------------------------------------------------------------------------------------------------------------

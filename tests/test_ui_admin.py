@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import html
 import re
 import secrets
 import time
@@ -756,3 +757,77 @@ def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_grou
     assert bob_admin_access.status_code == 200
     assert "authentik Admins" in bob_admin_access.text
     assert "Last OIDC error" not in bob_admin_access.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    # non-administrators neither see the create/delete forms nor are allowed to post to them
+    writer_link: str = invite(admin, "wendy", ["writers"])
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as writer:
+        accept_invite(writer, writer_link)
+        writer_repos_page: httpx.Response = writer.get("/repositories")
+        writer_alpha_page: httpx.Response = writer.get("/repositories/alpha")
+        writer_create_attempt: httpx.Response = post_form(
+            writer, "/repositories", "/repositories", {"repo_name": "sneaky"}
+        )
+        writer_delete_attempt: httpx.Response = post_form(
+            writer, "/repositories/alpha", "/repositories/alpha/delete", {"confirm_name": "alpha"}
+        )
+
+    assert "Create a repository" not in writer_repos_page.text
+    assert "Delete this repository" not in writer_alpha_page.text
+    assert writer_create_attempt.status_code == 403
+    assert writer_delete_attempt.status_code == 403
+
+    # administrator create validates empty, malformed and colliding names before creating a repository
+    admin_repos_page: httpx.Response = admin.get("/repositories")
+    empty_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "   "})
+    invalid_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "bad/name"})
+    duplicate_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "alpha"})
+    created: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "equities-daily"})
+
+    assert "Create a repository" in admin_repos_page.text
+    assert empty_create.status_code == 400
+    assert "Enter a repository name." in empty_create.text
+    assert invalid_create.status_code == 400
+    assert "is not a valid repository name." in invalid_create.text
+    assert 'value="bad/name"' in invalid_create.text
+    assert duplicate_create.status_code == 409
+    assert 'There is already a repository named "alpha".' in html.unescape(duplicate_create.text)
+    assert created.status_code == 303
+    assert created.headers["location"] == "/repositories/equities-daily"
+
+    # attach a repository-scoped rule, confirm wrong confirmation name is refused, then delete cleanly
+    added_rule: httpx.Response = post_form(
+        admin,
+        "/admin/access",
+        "/admin/access/rules",
+        {"group_name": "viewers", "permission_name": "read", "repo_name": "equities-daily"},
+    )
+    wrong_confirm: httpx.Response = post_form(
+        admin,
+        "/repositories/equities-daily",
+        "/repositories/equities-daily/delete",
+        {"confirm_name": "wrong-name"},
+    )
+    deleted: httpx.Response = post_form(
+        admin,
+        "/repositories/equities-daily",
+        "/repositories/equities-daily/delete",
+        {"confirm_name": "equities-daily"},
+    )
+    repos_after_delete: httpx.Response = admin.get("/repositories")
+    deleted_page: httpx.Response = admin.get("/repositories/equities-daily")
+    access_after_delete: httpx.Response = admin.get("/admin/access")
+
+    assert added_rule.status_code == 303
+    assert wrong_confirm.status_code == 400
+    assert 'Type "equities-daily" to confirm deleting this repository.' in html.unescape(wrong_confirm.text)
+    assert "<details class=\"more\" open>" in wrong_confirm.text
+    assert deleted.status_code == 303
+    assert deleted.headers["location"] == "/repositories"
+    assert ">equities-daily</a>" not in repos_after_delete.text
+    assert deleted_page.status_code == 404
+    assert "/repositories/equities-daily" not in access_after_delete.text

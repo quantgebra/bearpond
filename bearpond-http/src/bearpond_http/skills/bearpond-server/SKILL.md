@@ -33,10 +33,12 @@ auth:
   session_duration_minutes: 480
 ```
 
-Environment overrides read by `bearpond-server`:
+Server environment overrides read by `bearpond-http`:
 - `BEARPOND_CONFIG_DIR`: Default configuration folder when `--config-dir` is omitted.
 - `BEARPOND_DATABASE_URL`: Overrides `database_url` in `server.yaml` so DB credentials stay out of files.
-- `BEARPOND_TOKEN`: Optional static shared administrator bearer token (legacy/bootstrap automation).
+- `BEARPOND_AUTH_MODE`: Overrides `auth.mode` (`none` or `enforced`).
+- `BEARPOND_BASE_URL`: Overrides `auth.base_url` behind an HTTPS reverse proxy.
+- `BEARPOND_HOST` / `BEARPOND_PORT`: Default bind host and port for `bearpond-http serve`.
 
 ## 2. Running & Health-Checking the Server
 
@@ -58,13 +60,13 @@ When `auth.mode: enforced` is active:
   bearpond-http auth --config-dir /path/to/config reset-link alice
   ```
 - **Permissions & default roles:**
-  - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create repositories, manage users/roles/rules/providers).
+  - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create and delete repositories, manage users/roles/rules/providers).
   - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
-  - Administrators manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
+  - Administrators create and delete repositories directly in the Web UI (`/repositories` and `/repositories/<repo_name>`, or via REST `POST /repos` and `DELETE /repos/<repo_name>`), manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
 
 ## 4. Connecting MCP Clients (`POST /mcp`)
 
-Every `bearpond-server` exposes a **read-only** MCP Streamable HTTP endpoint at `/mcp` authenticated with `Authorization: Bearer bp_...` (using an API key created at `/account/keys` — prefer a read-only key for MCP agents — or `$BEARPOND_TOKEN`).
+Every `bearpond-http` server exposes a **read-only** MCP Streamable HTTP endpoint at `/mcp` authenticated with `Authorization: Bearer bp_...` (using an API key created at `/account/keys` — prefer a read-only key for MCP agents).
 
 Example `mcp_config.json` (Streamable HTTP):
 ```json

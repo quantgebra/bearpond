@@ -224,6 +224,12 @@ class CommitRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def delete_by_repo(session: orm.Session, repo_name: str) -> None:
+        statement: sqlalchemy.Delete = sqlalchemy.delete(CommitRecord).where(CommitRecord.repo_name == repo_name)
+        session.execute(statement)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def _row_to_summary(row: sqlalchemy.Row) -> types.CommitSummary:
         return types.CommitSummary(
             seq=int(row[0]),

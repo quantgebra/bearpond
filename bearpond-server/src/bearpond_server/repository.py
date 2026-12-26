@@ -22,7 +22,8 @@ from . import transaction_uploaded_file_record
 
 # serializes the commits of this process, which is all that serializes them on SQLite; a database that has row locks
 # serializes the commits of every process too, by locking the row of the repo
-_commit_lock: threading.Lock = threading.Lock()
+commit_lock: threading.Lock = threading.Lock()
+_commit_lock: threading.Lock = commit_lock
 
 # a file record carried in a transaction's sorted lists
 F = TypeVar("F", types.FileMetadata, types.UpdatedFileMetadata)

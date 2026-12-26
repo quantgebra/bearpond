@@ -396,3 +396,23 @@ def test_version_endpoint(api: httpx.Client) -> None:
     body: dict = response.json()
     assert body["protocol_version"] == types.PROTOCOL_VERSION
     assert body["server_version"] == importlib.metadata.version("bearpond-server")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_create_and_delete_repository_over_http(api: httpx.Client) -> None:
+    created: httpx.Response = api.post("/repos", json={"name": "ephemeral"})
+    assert created.status_code == 201, created.text
+
+    meta: dict[str, object] = conftest.file_meta(HIVE_PATH, CONTENT).model_dump()
+    opened: httpx.Response = api.post("/repos/ephemeral/transactions", json={"added": [meta], "removed": []})
+    assert opened.status_code == 200, opened.text
+
+    deleted: httpx.Response = api.delete("/repos/ephemeral")
+    deleted_again: httpx.Response = api.delete("/repos/ephemeral")
+    summary_after: httpx.Response = api.get("/repos/ephemeral")
+    listed_names: list[str] = [entry["name"] for entry in api.get("/repos").json()]
+
+    assert deleted.status_code == 204
+    assert deleted_again.status_code == 404
+    assert summary_after.status_code == 404
+    assert "ephemeral" not in listed_names
