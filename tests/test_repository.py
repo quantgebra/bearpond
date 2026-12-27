@@ -346,3 +346,103 @@ def test_delete_repository_cleans_metadata_transactions_and_grants_while_preserv
         assert object_record.ObjectRecord.get_live_files_by_path(session, "alpha") == {}
         with pytest.raises(repository.InvalidRepositoryNameError, match="invalid repository name: new"):
             srv.create_repository(session, "new")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_rename_repository_moves_history_files_open_transactions_and_scoped_grants(
+    server_slot: conftest.ServerSlot,
+) -> None:
+    srv: server_module.Server = server_slot.current
+    srv.auth.start()
+    committed_bytes: bytes = b"committed parquet payload"
+    inflight_bytes: bytes = b"inflight parquet payload committed after rename"
+    inflight_path: str = "year=2024/month=02/part.parquet"
+
+    with orm.Session(srv.engine, expire_on_commit=False) as session:
+        alpha_repo: repository.Repository = srv.create_repository(session, "alpha")
+        srv.create_repository(session, "beta")
+        session.commit()
+
+        conftest.commit_files(alpha_repo, {HIVE_PATH: committed_bytes})
+        commits_before: list[types.CommitRecord] = commit_record.CommitRecord.get_all_commits(session, "alpha")
+
+        # start an in-flight transaction with an uploaded file before renaming the repository
+        inflight_meta: types.FileMetadata = conftest.file_meta(inflight_path, inflight_bytes)
+        open_txn: transaction.Transaction = alpha_repo.begin_transaction(
+            types.TransactionManifest(added=[inflight_meta], reason="finish after rename")
+        )
+        conftest.upload_bytes(alpha_repo, open_txn, inflight_path, inflight_bytes)
+
+        # attach a per-repository grant on alpha alongside one on beta
+        services: auth_services.AuthServices = srv.auth.bind(session)
+        custom_rules: list[grant_rule.GrantRule] = [
+            grant_rule.GrantRule(
+                role_name="viewers",
+                grants=[
+                    grant.Grant(
+                        permission=server_auth.PERMISSION_READ,
+                        subject="alpha",
+                        subject_kind=server_auth.SUBJECT_KIND_REPOSITORY,
+                    ),
+                    grant.Grant(
+                        permission=server_auth.PERMISSION_READ,
+                        subject="beta",
+                        subject_kind=server_auth.SUBJECT_KIND_REPOSITORY,
+                    ),
+                ],
+            ),
+            grant_rule.GrantRule(
+                role_name=server_auth.ADMINISTRATORS_ROLE,
+                grants=[grant.Grant(permission=server_auth.PERMISSION_ADMIN)],
+            ),
+        ]
+        services.settings.replace_rules(session, custom_rules)
+        session.commit()
+
+        # invalid, reserved, unknown and colliding names are refused without mutating alpha
+        with pytest.raises(repository.RepositoryNotFoundError, match="unknown repository: nope"):
+            srv.rename_repository(session, "nope", "gamma")
+        with pytest.raises(repository.RepositoryNotFoundError, match="invalid repository name"):
+            srv.rename_repository(session, "../bad", "gamma")
+        with pytest.raises(repository.InvalidRepositoryNameError, match="invalid repository name: new"):
+            srv.rename_repository(session, "alpha", "new")
+        with pytest.raises(repository.InvalidRepositoryNameError, match="invalid repository name"):
+            srv.rename_repository(session, "alpha", "bad/name")
+        with pytest.raises(repository.RepositoryExistsError, match="repository already exists: beta"):
+            srv.rename_repository(session, "alpha", "beta")
+
+        # rename alpha -> alpha-renamed (and verify self-rename is a safe no-op)
+        renamed_repo: repository.Repository = srv.rename_repository(session, "alpha", "alpha-renamed")
+        same_repo: repository.Repository = srv.rename_repository(session, "alpha-renamed", "alpha-renamed")
+        session.commit()
+
+        assert renamed_repo.name == "alpha-renamed"
+        assert same_repo.name == "alpha-renamed"
+        assert srv.list_repositories(session) == ["alpha-renamed", "beta"]
+        with pytest.raises(repository.RepositoryNotFoundError, match="unknown repository: alpha"):
+            srv.get_repository(session, "alpha")
+
+        # commit history, live objects, open transaction, and RBAC grants all belong to alpha-renamed
+        commits_after: list[types.CommitRecord] = commit_record.CommitRecord.get_all_commits(session, "alpha-renamed")
+        assert len(commits_after) == 1
+        assert commits_after[0].commit_hash == commits_before[0].commit_hash
+
+        renamed_repo.commit(open_txn)
+        session.commit()
+        assert renamed_repo.get_current_seq() == 2
+        live_files: dict[str, types.FileMetadata] = object_record.ObjectRecord.get_live_files_by_path(
+            session, "alpha-renamed"
+        )
+        assert sorted(live_files.keys()) == [HIVE_PATH, inflight_path]
+
+        viewer_subjects: list[str | None] = []
+        for rule in srv.auth.current_config.config.rules:
+            if rule.role_name == "viewers":
+                for each_grant in rule.grants:
+                    viewer_subjects.append(each_grant.subject)
+        assert viewer_subjects == ["alpha-renamed", "beta"]
+
+        # the old name is free to be created again as a brand-new empty repository
+        fresh_alpha: repository.Repository = srv.create_repository(session, "alpha")
+        session.commit()
+        assert fresh_alpha.get_current_seq() == 0

@@ -223,9 +223,15 @@ class RepositorySettingsModel(BaseModel):
     seq: int
     file_count: int
     size_text: str
+    base_url: str
     repository_href: str
     clone_command: str
+    remote_update_hint: str
     role_access_rows: list[RoleAccessRow]
+    rename_action_path: str
+    rename_value: str
+    rename_error_message: str | None
+    notice_message: str | None
     delete_action_path: str
     csrf_token: str
     is_delete_dialog_open: bool
@@ -345,6 +351,12 @@ class RepositoriesPage(page_resource.PageResource):
             "/repositories/{repo_name}/settings",
             self.show_repository_settings,
             methods=["GET"],
+            response_class=HTMLResponse,
+        )
+        router.add_api_route(
+            "/repositories/{repo_name}/rename",
+            self.rename_repository,
+            methods=["POST"],
             response_class=HTMLResponse,
         )
         router.add_api_route(
@@ -531,12 +543,78 @@ class RepositoriesPage(page_resource.PageResource):
         self,
         request: Request,
         repo_name: str,
+        renamed_from: str = Query(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
         self._require_existing_repository(request, session, repo_name)
-        return self._send_repository_settings(services, session, found, repo_name, None, False, 200)
+        notice_message: str | None = None
+        cleaned_prior: str = renamed_from.strip()
+        if cleaned_prior and cleaned_prior != repo_name:
+            base_url: str = services.config.base_url.rstrip("/")
+            notice_message = (
+                f'Renamed repository "{cleaned_prior}" to "{repo_name}". '
+                f"Update existing local clones with `bearpond remote {base_url}/{repo_name}`."
+            )
+        return self._send_repository_settings(
+            services, session, found, repo_name, repo_name, None, notice_message, None, False, 200
+        )
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def rename_repository(
+        self,
+        request: Request,
+        repo_name: str,
+        csrf_token: str = Form("", alias="_csrf"),
+        new_name: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+        session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        server: server_module.Server = self._require_existing_repository(request, session, repo_name)
+        cleaned_new_name: str = new_name.strip()
+
+        response: Response
+        if cleaned_new_name:
+            try:
+                server.rename_repository(session, repo_name, cleaned_new_name)
+                target_settings_href: str = f"{RepositoriesPage.make_repository_href(cleaned_new_name)}/settings"
+                if cleaned_new_name != repo_name:
+                    target_settings_href = f"{target_settings_href}?renamed_from={quote(repo_name)}"
+                response = RedirectResponse(target_settings_href, status_code=HTTP_303_SEE_OTHER)
+            except repository.InvalidRepositoryNameError:
+                session.rollback()
+                error_text: str
+                if cleaned_new_name.lower() == "new":
+                    error_text = f'"{cleaned_new_name}" is reserved and cannot be used as a repository name.'
+                else:
+                    error_text = (
+                        f'"{cleaned_new_name}" is not a valid repository name. '
+                        "Use letters, digits, hyphens and underscores, starting with a letter or digit."
+                    )
+                response = self._send_repository_settings(
+                    services, session, found, repo_name, cleaned_new_name, error_text, None, None, False, 400
+                )
+            except repository.RepositoryExistsError:
+                session.rollback()
+                response = self._send_repository_settings(
+                    services,
+                    session,
+                    found,
+                    repo_name,
+                    cleaned_new_name,
+                    f'There is already a repository named "{cleaned_new_name}".',
+                    None,
+                    None,
+                    False,
+                    409,
+                )
+        else:
+            response = self._send_repository_settings(
+                services, session, found, repo_name, "", "Enter a repository name.", None, None, False, 400
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def delete_repository(
@@ -564,6 +642,9 @@ class RepositoriesPage(page_resource.PageResource):
                 session,
                 found,
                 repo_name,
+                repo_name,
+                None,
+                None,
                 f'Type "{repo_name}" to confirm deleting this repository.',
                 True,
                 400,
@@ -745,6 +826,9 @@ class RepositoriesPage(page_resource.PageResource):
         session: orm.Session,
         found: token_auth_gate.RequestAuth,
         repo_name: str,
+        rename_value: str,
+        rename_error_message: str | None,
+        notice_message: str | None,
         error_message: str | None,
         is_delete_dialog_open: bool,
         status_code: int,
@@ -763,9 +847,15 @@ class RepositoriesPage(page_resource.PageResource):
             seq=summary.seq,
             file_count=summary.file_count,
             size_text=summary.size_text,
+            base_url=base_url,
             repository_href=repository_href,
             clone_command=f"bearpond clone {base_url}/{repo_name}",
+            remote_update_hint=f"bearpond remote {base_url}/<new-name>",
             role_access_rows=self._make_role_access_rows(services, repo_name),
+            rename_action_path=f"{repository_href}/rename",
+            rename_value=rename_value,
+            rename_error_message=rename_error_message,
+            notice_message=notice_message,
             delete_action_path=f"{repository_href}/delete",
             csrf_token=head.user.csrf_token if head.user is not None else "",
             is_delete_dialog_open=is_delete_dialog_open,

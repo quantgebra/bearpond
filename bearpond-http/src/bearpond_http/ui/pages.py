@@ -8,15 +8,16 @@ from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 from starlette.status import HTTP_303_SEE_OTHER, HTTP_404_NOT_FOUND
 
-from . import access_page
 from . import account_page
 from . import api_keys_page
-from . import groups_page
+from . import authentication_page
 from . import invite_page
+from . import llm_tools_page
 from . import login_page
 from . import page_renderer
 from . import page_resource
 from . import repositories_page
+from . import roles_page
 from . import users_page
 
 STATIC_DIR: Path = Path(__file__).parent / "static"
@@ -48,10 +49,11 @@ def mount_pages(app: FastAPI) -> None:
         invite_page.InvitePage(renderer),
         account_page.AccountPage(renderer),
         api_keys_page.ApiKeysPage(renderer),
+        llm_tools_page.LlmToolsPage(renderer),
         repositories_page.RepositoriesPage(renderer),
+        authentication_page.AuthenticationPage(renderer),
+        roles_page.RolesPage(renderer),
         users_page.UsersPage(renderer),
-        groups_page.GroupsPage(renderer),
-        access_page.AccessPage(renderer),
     ]
     for resource in resources:
         app.include_router(resource.create_router())

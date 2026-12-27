@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Authentication</h1>
+        <p class="page-meta">OIDC identity providers, local account sign-in, and session duration. A change that would leave nobody able to administer is refused.</p>
+    </div>
+    <a class="button primary" href="/admin/auth/providers/new">{% include "icons/plus.svg" %}Add a provider</a>
+</div>
+{% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
+{% if page.notice_message %}<p class="alert alert-notice" role="status">{{ page.notice_message }}</p>{% endif %}
+{% if page.unmapped_provider_group_count > 0 %}
+<p class="alert alert-warning">{{ page.unmapped_provider_group_count }} OIDC group{% if page.unmapped_provider_group_count != 1 %}s{% endif %} seen in recent logins {% if page.unmapped_provider_group_count == 1 %}is{% else %}are{% endif %} not mapped to a role yet — map {% if page.unmapped_provider_group_count == 1 %}it{% else %}them{% endif %} on the <a class="text-link" href="/admin/roles#seen-oidc-groups">Roles</a> page.</p>
+{% endif %}
+
+<div class="stats">
+    <div class="stat stat-lead"><span class="stat-label">OIDC providers</span><span class="stat-value">{{ page.provider_rows | length }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot {% if page.is_local_enabled and page.local_admin_count > 0 %}dot-green{% else %}dot-amber{% endif %}"></i>Local administrators</span><span class="stat-value">{{ page.local_admin_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-blue"></i>OIDC admin mappings</span><span class="stat-value">{{ page.oidc_admin_mapping_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>Session duration</span><span class="stat-value">{{ page.session_duration_minutes }}m</span></div>
+</div>
+
+<div class="section-header">
+    <h2>OIDC providers</h2>
+    {% if page.provider_rows %}<a class="button small" href="/admin/roles">Manage OIDC group mappings ({{ page.total_oidc_mapping_count }})</a>{% endif %}
+</div>
+<div class="table-card">
+    <table>
+        <thead><tr><th>Provider</th><th>Issuer</th><th>Secret</th><th class="actions"></th></tr></thead>
+        <tbody>
+            {% for provider in page.provider_rows %}
+            <tr>
+                <td><a class="name-cell" href="{{ provider.edit_href }}"><span class="tile">{% include "icons/shield.svg" %}</span><span class="name-stack"><span>{{ provider.label }}</span><span class="muted">{{ provider.provider_name }}</span></span></a></td>
+                <td>
+                    <code>{{ provider.issuer }}</code>
+                    <div class="muted">client {{ provider.client_id }}</div>
+                    {% if provider.last_error_detail %}
+                    <p class="alert alert-error" role="alert">Last OIDC error ({% with when = provider.last_error_at %}{% include "time.html" %}{% endwith %}): {{ provider.last_error_detail }}</p>
+                    {% endif %}
+                </td>
+                <td>{% if provider.is_secret_present %}<span class="status"><i class="dot dot-green"></i>stored</span>{% else %}<span class="status"><i class="dot dot-red"></i>missing</span>{% endif %}</td>
+                <td class="actions">
+                    <div class="row-buttons">
+                        <a class="button small" href="{{ provider.edit_href }}">Edit</a>
+                        <a class="button small" href="{{ provider.inspect_href }}">Test login &amp; claims</a>
+                        <form method="post" action="{{ provider.action_path }}/check">
+                            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+                            <button class="button small">Check discovery</button>
+                        </form>
+                        <form method="post" action="{{ provider.action_path }}/delete">
+                            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+                            <button class="button small danger">Remove</button>
+                        </form>
+                    </div>
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="empty">No OIDC provider configured yet: people log in with accounts of this server.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<section class="panel">
+    <h2>Logging in</h2>
+    <p class="muted">The server is reached at <code>{{ page.base_url }}</code> and its mode is <code>{{ page.mode }}</code>. Both come from <code>server.yaml</code> (or <code>BEARPOND_BASE_URL</code> / <code>BEARPOND_AUTH_MODE</code>), not from this page, because a wrong address would also refuse the form that corrects it. For break-glass recovery on the server host, run <code>bearpond-http auth --config-dir &lt;dir&gt; reset-link &lt;username&gt;</code>.</p>
+    <form method="post" action="/admin/auth/settings" class="form-grid">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field"><span>Minutes that a login lasts</span><input name="session_duration_minutes" type="number" min="1" max="43200" value="{{ page.session_duration_minutes }}" required></label>
+        <label class="check"><input type="checkbox" name="is_local_enabled"{% if page.is_local_enabled %} checked{% endif %}>People can log in with an account of this server</label>
+        <div><button class="button primary">Save</button></div>
+    </form>
+</section>
+{% endblock %}

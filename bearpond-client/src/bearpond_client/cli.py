@@ -193,6 +193,32 @@ def cmd_repo_create(args: argparse.Namespace) -> None:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+def cmd_repo_rename(args: argparse.Namespace) -> None:
+    old_url: RepoUrl = split_repo_url(args.url)
+    raw_new_target: str = args.new_name.strip()
+    new_repo_name: str
+    if is_remote_url(raw_new_target):
+        parsed_new_url: RepoUrl = split_repo_url(raw_new_target)
+        if credential_store.normalize_server_url(parsed_new_url.server) != credential_store.normalize_server_url(
+            old_url.server
+        ):
+            raise server_client.BearpondError(
+                f"cannot rename across different servers ({old_url.server} vs {parsed_new_url.server})"
+            )
+        new_repo_name = parsed_new_url.repo
+    else:
+        new_repo_name = raw_new_target.strip("/")
+        if not new_repo_name or "/" in new_repo_name:
+            raise server_client.BearpondError(f"new repository name must not contain '/': {args.new_name}")
+
+    token: str | None = resolve_token(args.token, old_url.server)
+    with server_client.ServerClient(old_url.server, old_url.repo, token=token) as client:
+        renamed: types.RepositoryInfo = client.rename_repository(old_url.repo, new_repo_name)
+    print(f"Renamed repository: {old_url.server}/{old_url.repo} -> {old_url.server}/{renamed.name}")
+    print(f"Update any local workspace clones with: bearpond remote {old_url.server}/{renamed.name}")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 def cmd_repo_list(args: argparse.Namespace) -> None:
     server_url: str = credential_store.normalize_server_url(args.server)
     token: str | None = resolve_token(args.token, server_url)
@@ -270,6 +296,43 @@ def cmd_clone(args: argparse.Namespace) -> None:
     token: str | None = resolve_token(args.token, repo_url.server)
     bearpond_client.BearpondClient.clone(repo_url.server, repo_url.repo, target, token=token, query=query)
     print(f"Cloned {args.url} into {target}")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def cmd_remote(args: argparse.Namespace) -> None:
+    workspace: bearpond_client.BearpondClient = bearpond_client.BearpondClient.discover(Path.cwd())
+    current_remote: bearpond_client.WorkspaceConfig = workspace.get_remote()
+    target_arg: str | None = getattr(args, "target", None)
+    if target_arg is None:
+        print(f"{current_remote.server}/{current_remote.repo}")
+    else:
+        cleaned_target: str = target_arg.strip()
+        target_url: RepoUrl
+        if is_remote_url(cleaned_target):
+            target_url = split_repo_url(cleaned_target)
+        elif "/" in cleaned_target.strip("/"):
+            raise server_client.BearpondError(
+                f"remote URL must start with http:// or https:// (or pass just <repo-name> to keep "
+                f"{current_remote.server}): {target_arg}"
+            )
+        else:
+            repo_only: str = cleaned_target.strip("/")
+            if not repo_only:
+                raise server_client.BearpondError("repository name must not be empty")
+            target_url = RepoUrl(server=current_remote.server, repo=repo_only)
+
+        is_offline: bool = bool(getattr(args, "offline", False))
+        updated: bearpond_client.WorkspaceConfig
+        if is_offline:
+            updated = workspace.set_remote(target_url.server, target_url.repo)
+        else:
+            token: str | None = resolve_token(getattr(args, "token", None), target_url.server)
+            with server_client.ServerClient(target_url.server, target_url.repo, token=token) as remote_client:
+                updated = workspace.set_remote(target_url.server, target_url.repo, server=remote_client)
+        print(
+            f"Updated workspace remote: "
+            f"{current_remote.server}/{current_remote.repo} -> {updated.server}/{updated.repo}"
+        )
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -434,6 +497,14 @@ def main() -> None:
     repo_create_parser.add_argument("--token", default=None, help=TOKEN_HELP)
     repo_create_parser.set_defaults(func=cmd_repo_create)
 
+    repo_rename_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "repo-rename", help="Rename a repository on the server: <server>/<old-repo> <new-repo>"
+    )
+    repo_rename_parser.add_argument("url", help="<server-url>/<old-repo-name>, e.g. http://localhost:8000/trades")
+    repo_rename_parser.add_argument("new_name", help="New repository name (or <server-url>/<new-repo-name>)")
+    repo_rename_parser.add_argument("--token", default=None, help=TOKEN_HELP)
+    repo_rename_parser.set_defaults(func=cmd_repo_rename)
+
     repo_list_parser: argparse.ArgumentParser = subparsers.add_parser(
         "repo-list", help="List the repositories on a server that you may read: <server>"
     )
@@ -483,6 +554,24 @@ def main() -> None:
         "--query year=2024 month=01 --query year=2025 month=02); omit --query for a full mirror (the default)",
     )
     clone_parser.set_defaults(func=cmd_clone)
+
+    remote_parser: argparse.ArgumentParser = subparsers.add_parser(
+        "remote",
+        help="Show or update the workspace's remote repository: [<server>/<repo> | <repo>]",
+    )
+    remote_parser.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        help="New <server-url>/<repo-name> or <repo-name> on the current server; omit to print the current remote",
+    )
+    remote_parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Save the new remote in .bearpond/workspace.sqlite without verifying it against the server first",
+    )
+    remote_parser.add_argument("--token", default=None, help=TOKEN_HELP)
+    remote_parser.set_defaults(func=cmd_remote)
 
     add_parser: argparse.ArgumentParser = subparsers.add_parser(
         "add", help="Stage files (or directories of files) for the next commit — purely local"

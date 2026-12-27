@@ -3,33 +3,30 @@ from typing import Literal
 from urllib.parse import quote
 
 import pydantic
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from pydantic import BaseModel
 from barnowl_auth.core import auth_error
+from barnowl_auth.core import auth_service
+from barnowl_auth.core import user_record
 from barnowl_auth.oidc import oidc_provider
 from barnowl_auth.oidc import oidc_provider_record
 from barnowl_auth.oidc import oidc_provider_settings
 from barnowl_auth.oidc import oidc_settings
 from barnowl_rbac import role_mapping_record
 from barnowl_rbac import role_record
-from barnowl_rbac import role_service
-from sqlalchemy import orm
+from barnowl_rbac import user_role_record
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import BaseModel
 from starlette.status import HTTP_303_SEE_OTHER
 
 from bearpond_server import auth_config
 from bearpond_server import auth_services
-from bearpond_server import auth_settings_service
-from bearpond_server import server_auth
-from bearpond_server.permissions import grant
-from bearpond_server.permissions import grant_rule
-from bearpond_server.permissions import permission_definition
 from .. import token_auth_gate
 from ..api import dependencies
 from . import page_renderer
 from . import page_resource
 
-_ACCESS_PATH: str = "/admin/access"
+AUTHENTICATION_PATH: str = "/admin/auth"
+_LEGACY_ACCESS_PATH: str = "/admin/access"
 _LOGOUT_LABELS: dict[str, str] = {
     "none": "No",
     "standard": "Yes, the standard way",
@@ -68,65 +65,13 @@ class ProviderRow(BaseModel):
     is_secret_present: bool
     edit_href: str
     inspect_href: str
-    # where the forms that act on the provider post to
     action_path: str
     last_error_detail: str | None = None
     last_error_at: str | None = None
 
 
 # ======================================================================================================================
-class AccessMappingRow(BaseModel):
-
-    # ==================================================================================================================
-    # CLASS
-    # ==================================================================================================================
-
-    # ==================================================================================================================
-    # INSTANCE
-    # ==================================================================================================================
-    provider_name: str
-    provider_group_name: str
-    group_name: str
-
-
-# ======================================================================================================================
-class RuleRow(BaseModel):
-
-    # ==================================================================================================================
-    # CLASS
-    # ==================================================================================================================
-
-    # ==================================================================================================================
-    # INSTANCE
-    # ==================================================================================================================
-    group_name: str
-    permission_label: str
-    permission_name: str
-    # the repository that the grant is limited to, None for every one
-    repo_name: str | None
-    rule_index: int
-    grant_index: int
-
-
-# ======================================================================================================================
-class PermissionOption(BaseModel):
-
-    # ==================================================================================================================
-    # CLASS
-    # ==================================================================================================================
-
-    # ==================================================================================================================
-    # INSTANCE
-    # ==================================================================================================================
-    name: str
-    label: str
-    description: str
-    # whether it can be limited to one repository
-    is_per_repository: bool
-
-
-# ======================================================================================================================
-class AccessModel(BaseModel):
+class AuthenticationModel(BaseModel):
 
     # ==================================================================================================================
     # CLASS
@@ -139,15 +84,11 @@ class AccessModel(BaseModel):
     base_url: str
     session_duration_minutes: int
     is_local_enabled: bool
+    local_admin_count: int
+    oidc_admin_mapping_count: int
+    total_oidc_mapping_count: int
+    unmapped_provider_group_count: int
     provider_rows: list[ProviderRow]
-    mapping_rows: list[AccessMappingRow] = []
-    seen_provider_group_names: list[str] = []
-    rule_rows: list[RuleRow]
-    # the problems of rules that the permissions of this version no longer agree with
-    dangling_texts: list[str]
-    group_names: list[str]
-    permission_options: list[PermissionOption]
-    repo_names: list[str]
     csrf_token: str
     notice_message: str | None
     error_message: str | None
@@ -185,7 +126,6 @@ class ProviderFormModel(BaseModel):
     label: str
     issuer: str
     client_id: str
-    # the scopes separated by spaces, and the parameters one name=value on each line, as they are typed
     scopes_text: str
     authorize_parameters_text: str
     groups_claim: str
@@ -193,7 +133,6 @@ class ProviderFormModel(BaseModel):
     name_claim: str
     email_claim: str
     logout: str
-    # the choices of the logout, filled in when the form is shown
     logout_options: list[LogoutOption] = []
     is_insecure_http_allowed: bool
     is_secret_present: bool
@@ -202,7 +141,7 @@ class ProviderFormModel(BaseModel):
 
 
 # ======================================================================================================================
-class AccessPage(page_resource.PageResource):
+class AuthenticationPage(page_resource.PageResource):
 
     # ==================================================================================================================
     # CLASS
@@ -216,16 +155,19 @@ class AccessPage(page_resource.PageResource):
         csrf_token: str,
         error_message: str | None,
     ) -> ProviderFormModel:
-        # the form of a provider as it is stored, or, without settings, the form of a new one with the usual claims
+        # build a provider form from stored settings or default claim names for a brand-new provider
         shown: oidc_provider_settings.OidcProviderSettings = settings or oidc_provider_settings.OidcProviderSettings(
             provider_name="new", label="", issuer="https://", client_id=""
         )
         parameter_lines: list[str] = []
         for parameter_name, parameter_value in shown.authorize_parameters.items():
             parameter_lines.append(f"{parameter_name}={parameter_value}")
+        action_path: str = (
+            f"{AUTHENTICATION_PATH}/providers" if settings is None else make_provider_path(shown.provider_name)
+        )
         return ProviderFormModel(
             is_new=settings is None,
-            action_path=f"{_ACCESS_PATH}/providers" if settings is None else make_provider_path(shown.provider_name),
+            action_path=action_path,
             callback_url="",
             provider_name="" if settings is None else shown.provider_name,
             label=shown.label,
@@ -247,7 +189,7 @@ class AccessPage(page_resource.PageResource):
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def parse_provider_form(form: ProviderFormModel) -> oidc_provider_settings.OidcProviderSettings:
-        # the settings that a submitted form stands for; what cannot be settings is refused with what is wrong
+        # parse and validate submitted OIDC provider form fields into OidcProviderSettings
         authorize_parameters: dict[str, str] = {}
         for line in form.authorize_parameters_text.splitlines():
             if line.strip():
@@ -256,7 +198,7 @@ class AccessPage(page_resource.PageResource):
                     authorize_parameters[parameter_name] = line.split("=", 1)[1].strip()
                 else:
                     raise auth_error.AuthError("invalid_request", f'"{line.strip()}" is not name=value.')
-        # a logout that is not one of the choices is the default, which only a form made by hand can send
+
         logout: Literal["none", "standard", "auth0"] = "none"
         if form.logout == "standard":
             logout = "standard"
@@ -291,60 +233,57 @@ class AccessPage(page_resource.PageResource):
 
     # ------------------------------------------------------------------------------------------------------------------
     def add_routes(self, router: APIRouter) -> None:
-        router.add_api_route(_ACCESS_PATH, self.show_access, methods=["GET"], response_class=HTMLResponse)
+        router.add_api_route(AUTHENTICATION_PATH, self.show_authentication, methods=["GET"], response_class=HTMLResponse)
+        router.add_api_route(_LEGACY_ACCESS_PATH, self.redirect_legacy_access, methods=["GET"])
         router.add_api_route(
-            f"{_ACCESS_PATH}/settings", self.update_settings, methods=["POST"], response_class=HTMLResponse
+            f"{AUTHENTICATION_PATH}/settings", self.update_settings, methods=["POST"], response_class=HTMLResponse
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers/new", self.show_new_provider, methods=["GET"], response_class=HTMLResponse
+            f"{AUTHENTICATION_PATH}/providers/new",
+            self.show_new_provider,
+            methods=["GET"],
+            response_class=HTMLResponse,
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers", self.add_provider, methods=["POST"], response_class=HTMLResponse
+            f"{AUTHENTICATION_PATH}/providers", self.add_provider, methods=["POST"], response_class=HTMLResponse
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers/{{provider_name}}",
+            f"{AUTHENTICATION_PATH}/providers/{{provider_name}}",
             self.show_provider,
             methods=["GET"],
             response_class=HTMLResponse,
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers/{{provider_name}}",
+            f"{AUTHENTICATION_PATH}/providers/{{provider_name}}",
             self.update_provider,
             methods=["POST"],
             response_class=HTMLResponse,
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers/{{provider_name}}/check",
+            f"{AUTHENTICATION_PATH}/providers/{{provider_name}}/check",
             self.check_provider,
             methods=["POST"],
             response_class=HTMLResponse,
         )
         router.add_api_route(
-            f"{_ACCESS_PATH}/providers/{{provider_name}}/delete",
+            f"{AUTHENTICATION_PATH}/providers/{{provider_name}}/delete",
             self.remove_provider,
             methods=["POST"],
             response_class=HTMLResponse,
         )
-        router.add_api_route(
-            f"{_ACCESS_PATH}/mappings", self.add_mapping, methods=["POST"], response_class=HTMLResponse
-        )
-        router.add_api_route(
-            f"{_ACCESS_PATH}/mappings/delete", self.remove_mapping, methods=["POST"], response_class=HTMLResponse
-        )
-        router.add_api_route(f"{_ACCESS_PATH}/rules", self.add_grant, methods=["POST"], response_class=HTMLResponse)
-        router.add_api_route(
-            f"{_ACCESS_PATH}/rules/delete", self.remove_grant, methods=["POST"], response_class=HTMLResponse
-        )
 
     # ------------------------------------------------------------------------------------------------------------------
-    def show_access(
+    def show_authentication(
         self,
         request: Request,
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        return self._send_access(request, services, session, found, None, None, 200)
+        return self._send_authentication(services, found, None, None, 200)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def redirect_legacy_access(self) -> Response:
+        return RedirectResponse(AUTHENTICATION_PATH, status_code=HTTP_303_SEE_OTHER)
 
     # ------------------------------------------------------------------------------------------------------------------
     def update_settings(
@@ -354,16 +293,14 @@ class AccessPage(page_resource.PageResource):
         session_duration_minutes: int = Form(480),
         is_local_enabled: bool = Form(False),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        # how long a login lasts, and whether people log in with accounts of this server; settings that would leave
-        # nobody able to administer are refused
+        # update session duration and local sign-in, refusing any change that would leave nobody able to administer
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         settings: auth_config.StoredAuthSettings = auth_config.StoredAuthSettings(
             session_duration_minutes=session_duration_minutes, is_local_enabled=is_local_enabled
         )
-        return self._run_then_show_access(
-            request, services, session, found, lambda: services.settings.update_settings(session, settings)
+        return self._run_then_show_authentication(
+            services, found, lambda: services.settings.update_settings(services.session, settings)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -371,7 +308,7 @@ class AccessPage(page_resource.PageResource):
         self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        form: ProviderFormModel = AccessPage.make_provider_form(None, False, self._get_csrf_token(found), None)
+        form: ProviderFormModel = AuthenticationPage.make_provider_form(None, False, self._get_csrf_token(found), None)
         return self._send_provider_form(services, found, form, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -394,11 +331,10 @@ class AccessPage(page_resource.PageResource):
         is_insecure_http_allowed: bool = Form(False),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # a provider that people can log in through, with the secret that it gave this server
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         form: ProviderFormModel = ProviderFormModel(
             is_new=True,
-            action_path=f"{_ACCESS_PATH}/providers",
+            action_path=f"{AUTHENTICATION_PATH}/providers",
             callback_url="",
             provider_name=provider_name,
             label=label,
@@ -426,8 +362,8 @@ class AccessPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        view: ProviderView = self._require_provider_view(services, found, provider_name)
-        form: ProviderFormModel = AccessPage.make_provider_form(
+        view: ProviderView = self._require_provider_view(services, provider_name)
+        form: ProviderFormModel = AuthenticationPage.make_provider_form(
             view.settings, view.is_secret_present, self._get_csrf_token(found), None
         )
         return self._send_provider_form(services, found, form, 200)
@@ -452,9 +388,9 @@ class AccessPage(page_resource.PageResource):
         is_insecure_http_allowed: bool = Form(False),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # changes a provider; its secret is only changed when a new one is typed
+        # update an existing provider, keeping its stored secret when the secret input is left blank
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        view: ProviderView = self._require_provider_view(services, found, provider_name)
+        view: ProviderView = self._require_provider_view(services, provider_name)
         form: ProviderFormModel = ProviderFormModel(
             is_new=False,
             action_path=make_provider_path(provider_name),
@@ -484,24 +420,23 @@ class AccessPage(page_resource.PageResource):
         provider_name: str,
         csrf_token: str = Form("", alias="_csrf"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        # tries the provider with what is entered for it, and says whether it can be used or what went wrong
+        # verify discovery and signing keys for the provider and report any problem directly on the Authentication page
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         response: Response
         try:
-            check: oidc_settings.ProviderCheck = services.oidc_settings.check_provider(session, provider_name)
+            check: oidc_settings.ProviderCheck = services.oidc_settings.check_provider(services.session, provider_name)
             if check.has_worked:
-                response = self._send_access(
-                    request, services, session, found, f"{provider_name}: {check.message}", None, 200
+                response = self._send_authentication(
+                    services, found, f"{provider_name}: {check.message}", None, 200
                 )
             else:
                 error_message: str = f"{provider_name} could not be used: {check.message}"
-                response = self._send_access(request, services, session, found, None, error_message, 400)
+                response = self._send_authentication(services, found, None, error_message, 400)
         except auth_error.AuthError as error:
             services.session.rollback()
-            response = self._send_access(
-                request, services, session, found, None, error.message, page_resource.get_status_code(error)
+            response = self._send_authentication(
+                services, found, None, error.message, page_resource.get_status_code(error)
             )
         return response
 
@@ -512,134 +447,25 @@ class AccessPage(page_resource.PageResource):
         provider_name: str,
         csrf_token: str = Form("", alias="_csrf"),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        # removes the provider with its secret, its mappings and the groups that it sent
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        return self._run_then_show_access(
-            request, services, session, found, lambda: self._remove_provider(services, provider_name)
+        return self._run_then_show_authentication(
+            services, found, lambda: self._remove_provider(services, provider_name)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
-    def add_mapping(
+    def _send_authentication(
         self,
-        request: Request,
-        csrf_token: str = Form("", alias="_csrf"),
-        provider_name: str = Form(""),
-        provider_group_name: str = Form(""),
-        group_name: str = Form(""),
-        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
-    ) -> Response:
-        # maps an OIDC provider group claim to a role directly from the Access page
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        mapping: role_service.MappingInput = role_service.MappingInput(
-            provider_name=provider_name, provider_group_name=provider_group_name.strip(), role_name=group_name
-        )
-        return self._run_then_show_access(
-            request, services, session, found, lambda: services.roles.add_mapping(services.session, mapping)
-        )
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def remove_mapping(
-        self,
-        request: Request,
-        csrf_token: str = Form("", alias="_csrf"),
-        provider_name: str = Form(""),
-        provider_group_name: str = Form(""),
-        group_name: str = Form(""),
-        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
-    ) -> Response:
-        # removes an OIDC provider group to role mapping directly from the Access page
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        mapping: role_service.MappingInput = role_service.MappingInput(
-            provider_name=provider_name, provider_group_name=provider_group_name, role_name=group_name
-        )
-        return self._run_then_show_access(
-            request, services, session, found, lambda: services.roles.remove_mapping(services.session, mapping)
-        )
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def add_grant(
-        self,
-        request: Request,
-        csrf_token: str = Form("", alias="_csrf"),
-        group_name: str = Form(""),
-        permission_name: str = Form(""),
-        repo_name: str = Form(""),
-        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
-    ) -> Response:
-        # gives a group a permission, for every repository or for one; the grant joins the group's rule, or starts it
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        new_grant: grant.Grant = grant.Grant(permission=permission_name)
-        if repo_name:
-            new_grant = grant.Grant(
-                permission=permission_name, subject=repo_name, subject_kind=server_auth.SUBJECT_KIND_REPOSITORY
-            )
-
-        def add() -> None:
-            rules: list[grant_rule.GrantRule] = []
-            is_added: bool = False
-            for rule in services.config.rules:
-                grants: list[grant.Grant] = list(rule.grants)
-                if rule.role_name == group_name:
-                    if new_grant in grants:
-                        raise auth_error.AuthError("invalid_request", f"The group {group_name} has that already.")
-                    else:
-                        grants.append(new_grant)
-                        is_added = True
-                rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
-            if not is_added:
-                rules.append(grant_rule.GrantRule(role_name=group_name, grants=[new_grant]))
-            services.settings.replace_rules(session, rules)
-
-        return self._run_then_show_access(request, services, session, found, add)
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def remove_grant(
-        self,
-        request: Request,
-        csrf_token: str = Form("", alias="_csrf"),
-        rule_index: int = Form(-1),
-        grant_index: int = Form(-1),
-        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-        session: orm.Session = Depends(dependencies.get_session, scope="function"),
-    ) -> Response:
-        # takes one grant away from a group; a rule that is left with none goes; refused when nobody could administer
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-
-        def remove() -> None:
-            rules: list[grant_rule.GrantRule] = []
-            for each_rule_index, rule in enumerate(services.config.rules):
-                grants: list[grant.Grant] = []
-                for each_grant_index, each_grant in enumerate(rule.grants):
-                    if each_rule_index != rule_index or each_grant_index != grant_index:
-                        grants.append(each_grant)
-                if grants:
-                    rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
-            services.settings.replace_rules(session, rules)
-
-        return self._run_then_show_access(request, services, session, found, remove)
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def _send_access(
-        self,
-        request: Request,
         services: auth_services.AuthServices,
-        session: orm.Session,
         found: token_auth_gate.RequestAuth,
         notice_message: str | None,
         error_message: str | None,
         status_code: int,
     ) -> HTMLResponse:
-        # the settings of logging in, the providers, and the rules that say which group may do what
         config: auth_config.AuthConfig = services.config
         providers: list[ProviderView] = self._list_providers(services)
-        roles: list[role_record.RoleRecord] = role_record.RoleRecord.get_all(services.session)
 
-        # the providers, each with where its forms go and any recent OIDC failure recorded in memory
+        # build rows for configured OIDC providers with any recent in-memory login error
         provider_rows: list[ProviderRow] = []
         for provider in providers:
             cached_provider: oidc_provider.OidcProvider | None = services.providers.find_provider(
@@ -662,105 +488,104 @@ class AccessPage(page_resource.PageResource):
             )
             provider_rows.append(provider_row)
 
-        # current OIDC group -> role mappings and observed provider groups so admins can map them on Access too
-        mapping_rows: list[AccessMappingRow] = []
+        # count active local administrators and OIDC role mappings so lockout safeguards are transparent
+        admin_role_names: set[str] = set()
+        for rule in config.rules:
+            for each_grant in rule.grants:
+                if each_grant.permission == config.catalog.admin_name:
+                    admin_role_names.add(rule.role_name)
+        local_admin_count: int = self._count_local_administrators(services, admin_role_names)
+
+        oidc_admin_mapping_count: int = 0
+        total_oidc_mapping_count: int = 0
         for role_view in services.roles.get_roles(services.session):
-            for mapped_source in role_view.mapped_from:
-                mapping_row: AccessMappingRow = AccessMappingRow(
-                    provider_name=mapped_source.provider_name,
-                    provider_group_name=mapped_source.provider_group_name,
-                    group_name=role_view.role_name,
-                )
-                mapping_rows.append(mapping_row)
-        mapping_rows.sort(key=lambda row: (row.provider_name, row.provider_group_name, row.group_name))
+            mapping_count: int = len(role_view.mapped_from)
+            total_oidc_mapping_count += mapping_count
+            if role_view.role_name in admin_role_names:
+                oidc_admin_mapping_count += mapping_count
 
-        seen_group_set: set[str] = set()
+        unmapped_provider_group_count: int = 0
         for observed_group in services.roles.get_provider_groups(services.session):
-            seen_group_set.add(observed_group.provider_group_name)
-        seen_provider_group_names: list[str] = sorted(seen_group_set)
-
-        # a row for every grant of every rule, which is what an administrator adds and removes
-        rule_rows: list[RuleRow] = []
-        for rule_index, rule in enumerate(config.rules):
-            for grant_index, each_grant in enumerate(rule.grants):
-                definition: permission_definition.PermissionDefinition | None = config.catalog.find_definition(
-                    each_grant.permission
-                )
-                rule_row: RuleRow = RuleRow(
-                    group_name=rule.role_name,
-                    permission_label=definition.label if definition is not None else each_grant.permission,
-                    permission_name=each_grant.permission,
-                    repo_name=each_grant.subject,
-                    rule_index=rule_index,
-                    grant_index=grant_index,
-                )
-                rule_rows.append(rule_row)
-        dangling_texts: list[str] = []
-        for dangling in services.settings.find_dangling_grants():
-            dangling_texts.append(f"{dangling.role_name}: {dangling.problem}")
-
-        # what the form that adds a grant offers
-        group_names: list[str] = []
-        for role in roles:
-            group_names.append(role.role_name)
-        permission_options: list[PermissionOption] = []
-        for definition in config.catalog.definitions:
-            if definition.name != config.catalog.baseline_name:
-                permission_option: PermissionOption = PermissionOption(
-                    name=definition.name,
-                    label=definition.label,
-                    description=definition.description,
-                    is_per_repository=server_auth.SUBJECT_KIND_REPOSITORY in definition.subject_kinds,
-                )
-                permission_options.append(permission_option)
+            if not observed_group.mapped_to_role_names:
+                unmapped_provider_group_count += 1
 
         head: page_renderer.PageHead = self._make_head(
             services,
             found,
-            "Access",
-            "admin-access",
-            [page_renderer.Crumb(label="Admin"), page_renderer.Crumb(label="Access")],
+            "Authentication",
+            "admin-auth",
+            [page_renderer.Crumb(label="Admin"), page_renderer.Crumb(label="Authentication")],
         )
-        model: AccessModel = AccessModel(
+        model: AuthenticationModel = AuthenticationModel(
             mode=config.mode,
             base_url=config.base_url,
             session_duration_minutes=config.session_duration_minutes,
             is_local_enabled=config.is_local_enabled,
+            local_admin_count=local_admin_count,
+            oidc_admin_mapping_count=oidc_admin_mapping_count,
+            total_oidc_mapping_count=total_oidc_mapping_count,
+            unmapped_provider_group_count=unmapped_provider_group_count,
             provider_rows=provider_rows,
-            mapping_rows=mapping_rows,
-            seen_provider_group_names=seen_provider_group_names,
-            rule_rows=rule_rows,
-            dangling_texts=dangling_texts,
-            group_names=group_names,
-            permission_options=permission_options,
-            repo_names=dependencies.get_server(request).list_repositories(session),
             csrf_token=self._get_csrf_token(found),
             notice_message=notice_message,
             error_message=error_message,
         )
-        return self._send("access", head, model, status_code)
+        return self._send("authentication", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _list_providers(self, services: auth_services.AuthServices) -> list[ProviderView]:
+        result: list[ProviderView] = []
+        records: list[oidc_provider_record.OidcProviderRecord] = oidc_provider_record.OidcProviderRecord.get_all(
+            services.session
+        )
+        for record in records:
+            result.append(ProviderView(settings=record.to_settings(), is_secret_present=record.has_secret()))
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _count_local_administrators(self, services: auth_services.AuthServices, admin_role_names: set[str]) -> int:
+        users: list[user_record.UserRecord] = user_record.UserRecord.get_all(services.session)
+        user_ids: list[str] = [user.user_id for user in users]
+        user_ids_with_passwords: set[str] = services.local.find_user_ids_with_passwords(services.session, user_ids)
+        role_names_by_user: dict[str, list[str]] = user_role_record.UserRoleRecord.get_role_names_by_user_ids(
+            services.session, user_ids
+        )
+        count: int = 0
+        for user in users:
+            is_active_local: bool = (
+                user.issuer == auth_service.AuthService.LOCAL
+                and not user.is_disabled
+                and user.user_id in user_ids_with_passwords
+            )
+            if is_active_local:
+                user_roles: list[str] = role_names_by_user.get(user.user_id, [])
+                has_admin_role: bool = False
+                for user_role_name in user_roles:
+                    if user_role_name in admin_role_names:
+                        has_admin_role = True
+                if has_admin_role:
+                    count += 1
+        return count
 
     # ------------------------------------------------------------------------------------------------------------------
     def _get_csrf_token(self, found: token_auth_gate.RequestAuth) -> str:
         return found.session.csrf_token if found.session is not None else ""
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _run_then_show_access(
+    def _run_then_show_authentication(
         self,
-        request: Request,
         services: auth_services.AuthServices,
-        session: orm.Session,
         found: token_auth_gate.RequestAuth,
         action: Callable[[], None],
     ) -> Response:
         response: Response
         try:
             action()
-            response = RedirectResponse(_ACCESS_PATH, status_code=HTTP_303_SEE_OTHER)
+            response = RedirectResponse(AUTHENTICATION_PATH, status_code=HTTP_303_SEE_OTHER)
         except auth_error.AuthError as error:
             services.session.rollback()
-            response = self._send_access(
-                request, services, session, found, None, error.message, page_resource.get_status_code(error)
+            response = self._send_authentication(
+                services, found, None, error.message, page_resource.get_status_code(error)
             )
         return response
 
@@ -772,7 +597,6 @@ class AccessPage(page_resource.PageResource):
         form: ProviderFormModel,
         status_code: int,
     ) -> HTMLResponse:
-        # the form of one provider, with the address that has to be registered with it
         base_url: str = services.config.base_url.rstrip("/")
         shown_name: str = form.provider_name if form.provider_name else "<name>"
         logout_options: list[LogoutOption] = []
@@ -787,20 +611,44 @@ class AccessPage(page_resource.PageResource):
         title: str = "Add a provider" if form.is_new else form.provider_name
         crumbs: list[page_renderer.Crumb] = [
             page_renderer.Crumb(label="Admin"),
-            page_renderer.Crumb(label="Access", href=_ACCESS_PATH),
+            page_renderer.Crumb(label="Authentication", href=AUTHENTICATION_PATH),
             page_renderer.Crumb(label=title),
         ]
-        head: page_renderer.PageHead = self._make_head(services, found, title, "admin-access", crumbs)
+        head: page_renderer.PageHead = self._make_head(services, found, title, "admin-auth", crumbs)
         return self._send("provider", head, shown_form, status_code)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _list_providers(self, services: auth_services.AuthServices) -> list[ProviderView]:
-        result: list[ProviderView] = []
-        records: list[oidc_provider_record.OidcProviderRecord] = oidc_provider_record.OidcProviderRecord.get_all(
-            services.session
-        )
-        for record in records:
-            result.append(ProviderView(settings=record.to_settings(), is_secret_present=record.has_secret()))
+    def _save_provider(
+        self,
+        services: auth_services.AuthServices,
+        found: token_auth_gate.RequestAuth,
+        form: ProviderFormModel,
+        secret: str,
+    ) -> Response:
+        response: Response
+        try:
+            settings: oidc_provider_settings.OidcProviderSettings = AuthenticationPage.parse_provider_form(form)
+            if form.is_new:
+                services.oidc_settings.add_provider(services.session, settings, secret)
+            else:
+                services.oidc_settings.update_provider(services.session, settings, secret)
+            response = RedirectResponse(AUTHENTICATION_PATH, status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            refused_form: ProviderFormModel = form.model_copy(update={"error_message": error.message})
+            response = self._send_provider_form(services, found, refused_form, page_resource.get_status_code(error))
+        return response
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _require_provider_view(
+        self, services: auth_services.AuthServices, provider_name: str
+    ) -> ProviderView:
+        result: ProviderView | None = None
+        for view in self._list_providers(services):
+            if view.settings.provider_name == provider_name:
+                result = view
+        if result is None:
+            raise page_resource.PageRefusedError(404, f"There is no provider named {provider_name}.")
         return result
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -828,43 +676,7 @@ class AccessPage(page_resource.PageResource):
             )
         services.oidc_settings.remove_provider(services.session, provider_name)
 
-    # ------------------------------------------------------------------------------------------------------------------
-    def _require_provider_view(
-        self, services: auth_services.AuthServices, found: token_auth_gate.RequestAuth, provider_name: str
-    ) -> ProviderView:
-        result: ProviderView | None = None
-        for view in self._list_providers(services):
-            if view.settings.provider_name == provider_name:
-                result = view
-        if result is None:
-            raise page_resource.PageRefusedError(404, f"There is no provider named {provider_name}.")
-        return result
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def _save_provider(
-        self,
-        services: auth_services.AuthServices,
-        found: token_auth_gate.RequestAuth,
-        form: ProviderFormModel,
-        secret: str,
-    ) -> Response:
-        # a provider that was saved goes back to the page of them all; one that was refused shows its form again, with
-        # what was typed in it, except the secret, and why
-        response: Response
-        try:
-            settings: oidc_provider_settings.OidcProviderSettings = AccessPage.parse_provider_form(form)
-            if form.is_new:
-                services.oidc_settings.add_provider(services.session, settings, secret)
-            else:
-                services.oidc_settings.update_provider(services.session, settings, secret)
-            response = RedirectResponse(_ACCESS_PATH, status_code=HTTP_303_SEE_OTHER)
-        except auth_error.AuthError as error:
-            services.session.rollback()
-            refused_form: ProviderFormModel = form.model_copy(update={"error_message": error.message})
-            response = self._send_provider_form(services, found, refused_form, page_resource.get_status_code(error))
-        return response
-
 
 # ----------------------------------------------------------------------------------------------------------------------
 def make_provider_path(provider_name: str) -> str:
-    return f"{_ACCESS_PATH}/providers/{quote(provider_name)}"
+    return f"{AUTHENTICATION_PATH}/providers/{quote(provider_name)}"

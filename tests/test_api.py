@@ -416,3 +416,38 @@ def test_create_and_delete_repository_over_http(api: httpx.Client) -> None:
     assert deleted_again.status_code == 404
     assert summary_after.status_code == 404
     assert "ephemeral" not in listed_names
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_rename_repository_over_http(api: httpx.Client) -> None:
+    created: httpx.Response = api.post("/repos", json={"name": "legacy-bars"})
+    assert created.status_code == 201, created.text
+    commit_via_api(api, HIVE_PATH, CONTENT)
+
+    # commit a file into legacy-bars too so we verify its manifest survives rename over HTTP
+    meta: dict[str, object] = conftest.file_meta(HIVE_PATH, CONTENT).model_dump()
+    began: httpx.Response = api.post("/repos/legacy-bars/transactions", json={"added": [meta], "removed": []})
+    assert began.status_code == 200
+    txn_uuid: str = began.json()["txn_uuid"]
+    uploaded: httpx.Response = api.put(f"/repos/legacy-bars/transactions/{txn_uuid}/files/{HIVE_PATH}", content=CONTENT)
+    assert uploaded.status_code == 200
+    committed: httpx.Response = api.post(f"/repos/legacy-bars/transactions/{txn_uuid}/commit")
+    assert committed.status_code == 200
+
+    bad_rename: httpx.Response = api.patch("/repos/legacy-bars", json={"name": "new"})
+    collision: httpx.Response = api.patch("/repos/legacy-bars", json={"name": conftest.REPO_NAME})
+    missing: httpx.Response = api.patch("/repos/no-such-repo", json={"name": "anything"})
+    renamed: httpx.Response = api.patch("/repos/legacy-bars", json={"name": "clean-bars"})
+    old_summary: httpx.Response = api.get("/repos/legacy-bars")
+    new_summary: httpx.Response = api.get("/repos/clean-bars")
+    new_manifest: httpx.Response = api.get("/repos/clean-bars/manifest")
+
+    assert bad_rename.status_code == 400
+    assert collision.status_code == 409
+    assert missing.status_code == 404
+    assert renamed.status_code == 200
+    assert renamed.json() == {"name": "clean-bars"}
+    assert old_summary.status_code == 404
+    assert new_summary.status_code == 200
+    assert new_summary.json()["seq"] == 1
+    assert [f["path"] for f in new_manifest.json()["files"]] == [HIVE_PATH]

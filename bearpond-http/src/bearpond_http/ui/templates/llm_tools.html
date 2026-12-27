@@ -1,0 +1,105 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>LLM tools</h1>
+        <p class="page-meta">Agent skills and read-only Streamable HTTP MCP tools hosted by this BearPond server</p>
+    </div>
+    <div class="row-buttons">
+        {% if page.is_api_keys_available %}<a class="button" href="/account/keys">{% include "icons/key.svg" %}API keys</a>{% endif %}
+        <a class="button primary" href="{{ page.server_skill_zip_href }}">{% include "icons/download.svg" %}Download server skill (.zip)</a>
+    </div>
+</div>
+
+<div class="stats">
+    <div class="stat stat-lead"><span class="stat-label">Agent skills</span><span class="stat-value">{{ page.skill_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>MCP tools</span><span class="stat-value">{{ page.tool_count }}</span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-blue"></i>MCP endpoint</span><span class="stat-value stat-value-small"><code>{{ page.mcp_url }}</code></span></div>
+    <div class="stat"><span class="stat-label"><i class="dot dot-amber"></i>Authentication</span><span class="stat-value stat-value-small">{% if page.is_enforced %}<code>Bearer bp_…</code>{% else %}development mode{% endif %}</span></div>
+</div>
+
+<div class="section-header"><h2>Agent skills</h2></div>
+<div class="panels two">
+    <section class="panel stack">
+        <div>
+            <h2><code>{{ page.server_skill_name }}</code></h2>
+            <p class="muted">Server administration, <code>server.yaml</code>, OIDC &amp; RBAC configuration, break-glass CLI recovery, and connecting MCP agents to <code>/mcp</code>. Hosted directly by this server.</p>
+        </div>
+        <div class="code-card">
+            <div class="code-card-head">
+                <span class="muted">Install from this server</span>
+                <button type="button" class="button small" data-copy-code>Copy</button>
+            </div>
+            <pre class="code-block">{{ page.server_skill_curl_snippet }}</pre>
+        </div>
+        <div class="row-buttons">
+            <a class="button small" href="{{ page.server_skill_md_href }}">Download SKILL.md</a>
+            <a class="button small" href="{{ page.server_skill_zip_href }}">Download .zip</a>
+        </div>
+    </section>
+
+    <section class="panel stack">
+        <div>
+            <h2><code>bearpond</code></h2>
+            <p class="muted">Workspace client CLI workflows (<code>clone</code>, subset <code>query</code>, <code>pull</code>, <code>add</code>, <code>rm</code>, <code>commit</code>, <code>revert</code>, remote <code>ls</code>/<code>log</code>) bundled inside the <code>bearpond</code> Python package.</p>
+        </div>
+        <div class="code-card">
+            <div class="code-card-head">
+                <span class="muted">Install via BearPond CLI</span>
+                <button type="button" class="button small" data-copy-code>Copy</button>
+            </div>
+            <pre class="code-block">{{ page.client_skill_install_snippet }}</pre>
+        </div>
+    </section>
+</div>
+
+<div class="section-header"><h2>Streamable HTTP MCP server</h2></div>
+<div class="panels two">
+    <section class="panel stack">
+        <div>
+            <h2>MCP client configuration</h2>
+            <p class="muted">Add to Claude Desktop, Cursor, Antigravity, or <code>.mcp.json</code>.{% if page.is_enforced %} Create a read-only <code>bp_…</code> key on the <a class="text-link" href="/account/keys">API keys</a> page so the agent inherits only your read grants.{% endif %}</p>
+        </div>
+        <div class="code-card">
+            <div class="code-card-head">
+                <span class="muted"><code>mcpServers</code> JSON</span>
+                <button type="button" class="button small" data-copy-code>Copy</button>
+            </div>
+            <pre class="code-block">{{ page.mcp_json_snippet }}</pre>
+        </div>
+    </section>
+
+    <section class="panel stack">
+        <div>
+            <h2>Claude Code CLI</h2>
+            <p class="muted">Register BearPond's stateless Streamable HTTP endpoint from the terminal. Writes and local workspace sync intentionally stay in the <code>bearpond</code> CLI rather than MCP.</p>
+        </div>
+        <div class="code-card">
+            <div class="code-card-head">
+                <span class="muted">Terminal command</span>
+                <button type="button" class="button small" data-copy-code>Copy</button>
+            </div>
+            <pre class="code-block">{{ page.claude_cli_snippet }}</pre>
+        </div>
+    </section>
+</div>
+
+<div class="section-header"><h2>Exposed MCP tools (read-only)</h2></div>
+<div class="table-card">
+    <table>
+        <thead>
+            <tr><th>Tool</th><th>Arguments</th><th>Requires</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+            {% for tool in page.tool_rows %}
+            <tr>
+                <td><code>{{ tool.name }}</code></td>
+                <td><code class="muted">{{ tool.arguments_text }}</code></td>
+                <td><span class="chip">{{ tool.permission_label }}</span></td>
+                <td>{{ tool.description }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

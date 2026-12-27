@@ -38,7 +38,11 @@
         <div class="sidebar-footer">
             <span class="avatar" aria-hidden="true">{{ shell.head.user.initials }}</span>
             <div class="user-meta">
+                {% if not shell.head.user.is_development %}
+                <a class="user-name{% if shell.head.section == 'account' %} user-name-current{% endif %}" href="/account" title="Account settings">{{ shell.head.user.display_name }}</a>
+                {% else %}
                 <span class="user-name">{{ shell.head.user.display_name }}</span>
+                {% endif %}
                 {% if shell.head.user.is_development %}
                 <span class="user-note">development mode</span>
                 {% elif shell.head.user.is_administrator %}

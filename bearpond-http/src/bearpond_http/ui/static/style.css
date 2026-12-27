@@ -100,13 +100,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .brand { display: inline-flex; align-items: center; gap: 10px; }
 .brand:hover { color: inherit; }
-.brand-mark { color: var(--text); }
+.brand-mark { color: var(--text); flex: none; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-name { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
 .brand-accent { color: var(--accent); }
+.brand-version { font-size: 11px; font-weight: 400; color: var(--faint); margin-top: 2px; }
 
 .sidebar-nav { flex: 1; overflow-y: auto; }
 .nav-group { margin-bottom: 18px; }
-.nav-heading { padding: 0 10px 6px; color: var(--faint); font-size: 12px; }
+.nav-heading {
+    padding: 0 10px 6px;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+}
 
 .sidebar-nav a {
     display: flex;
@@ -142,6 +151,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .user-meta { display: flex; flex-direction: column; min-width: 0; }
 .user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-name-current { color: var(--accent); }
 .user-note { color: var(--faint); font-size: 11.5px; }
 
 .workspace {
@@ -452,6 +462,8 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
     font-family: var(--font);
     font-size: 12.5px;
 }
+.code-card { display: flex; flex-direction: column; gap: 8px; }
+.code-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 .hints { margin: -14px 0 30px; padding: 0 0 0 2px; list-style: none; color: var(--muted); font-size: 12.5px; }
 .hints li { margin-top: 3px; }

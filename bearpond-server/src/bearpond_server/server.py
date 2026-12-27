@@ -76,6 +76,36 @@ class Server:
         return repository.Repository(name, session, self.object_store)
 
     # ------------------------------------------------------------------------------------------------------------------
+    def rename_repository(self, session: orm.Session, name: str, new_name: str) -> repository.Repository:
+        # ensure the current name is syntactically valid and the target name satisfies repository naming rules
+        if not self._REPO_NAME.match(name):
+            raise repository.RepositoryNotFoundError(f"invalid repository name: {name}")
+        if not self._REPO_NAME.match(new_name) or new_name.lower() in self._RESERVED_REPO_NAMES:
+            raise repository.InvalidRepositoryNameError(f"invalid repository name: {new_name}")
+
+        # serialize against concurrent commits and repoint dependent rows and repository-scoped grants atomically
+        with repository.commit_lock:
+            locked_repo: repo_record.RepoRecord | None = repo_record.RepoRecord.get_locked_by_name(session, name)
+            if locked_repo is None:
+                raise repository.RepositoryNotFoundError(f"unknown repository: {name}")
+
+            if new_name != name:
+                if repo_record.RepoRecord.get_by_name(session, new_name) is not None:
+                    raise repository.RepositoryExistsError(f"repository already exists: {new_name}")
+
+                repo_record.RepoRecord.register(session, new_name)
+                transaction_record.TransactionRecord.rename_repo(session, name, new_name)
+                object_record.ObjectRecord.rename_repo(session, name, new_name)
+                commit_record.CommitRecord.rename_repo(session, name, new_name)
+                session.flush()
+                repo_record.RepoRecord.delete_by_name(session, name)
+
+                services: auth_services.AuthServices = self.auth.bind(session)
+                services.settings.rename_subject_grants(session, server_auth.SUBJECT_KIND_REPOSITORY, name, new_name)
+
+        return repository.Repository(new_name, session, self.object_store)
+
+    # ------------------------------------------------------------------------------------------------------------------
     def delete_repository(self, session: orm.Session, name: str) -> None:
         # ensure the name matches our rules
         if not self._REPO_NAME.match(name):

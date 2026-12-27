@@ -99,6 +99,40 @@ class TransactionRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def rename_repo(session: orm.Session, old_repo_name: str, new_repo_name: str) -> None:
+        # insert parent transaction rows under the new repo name before repointing child file tables and removing old rows
+        statement: sqlalchemy.Select = sqlalchemy.select(TransactionRecord).where(
+            TransactionRecord.repo_name == old_repo_name
+        )
+        open_records: list[TransactionRecord] = list(session.scalars(statement))
+        if open_records:
+            for open_record in open_records:
+                cloned_record: TransactionRecord = TransactionRecord(
+                    repo_name=new_repo_name,
+                    txn_uuid=open_record.txn_uuid,
+                    created_at=open_record.created_at,
+                    added=open_record.added,
+                    removed=open_record.removed,
+                    updated=open_record.updated,
+                    user=open_record.user,
+                    reason=open_record.reason,
+                )
+                session.add(cloned_record)
+            session.flush()
+            transaction_declared_file_record.TransactionDeclaredFileRecord.rename_repo(
+                session, old_repo_name, new_repo_name
+            )
+            transaction_uploaded_file_record.TransactionUploadedFileRecord.rename_repo(
+                session, old_repo_name, new_repo_name
+            )
+            delete_old_statement: sqlalchemy.Delete = sqlalchemy.delete(TransactionRecord).where(
+                TransactionRecord.repo_name == old_repo_name
+            )
+            session.execute(delete_old_statement)
+            session.flush()
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def delete_by_repo(session: orm.Session, repo_name: str) -> None:
         # child rows referring to any transaction of the repository go first
         transaction_declared_file_record.TransactionDeclaredFileRecord.delete_by_repo(session, repo_name)

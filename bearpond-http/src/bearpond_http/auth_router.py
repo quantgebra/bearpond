@@ -520,10 +520,10 @@ class AuthRouter:
                 )
             head: page_renderer.PageHead = page_renderer.PageHead(
                 title=f"Inspect {model.provider_name}",
-                section="admin-access",
+                section="admin-auth",
                 crumbs=[
                     page_renderer.Crumb(label="Admin"),
-                    page_renderer.Crumb(label="Access", href="/admin/access"),
+                    page_renderer.Crumb(label="Authentication", href="/admin/auth"),
                     page_renderer.Crumb(label=f"Inspect {model.provider_name}"),
                 ],
                 user=user_menu,

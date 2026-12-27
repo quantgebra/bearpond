@@ -53,6 +53,18 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     });
 }
 
+for (const button of document.querySelectorAll("[data-copy-code]")) {
+    button.addEventListener("click", async () => {
+        const container = button.closest(".code-card");
+        const block = container ? container.querySelector("pre") : null;
+        if (block) {
+            await navigator.clipboard.writeText(block.textContent);
+            button.textContent = "Copied";
+            setTimeout(() => { button.textContent = "Copy"; }, 1500);
+        }
+    });
+}
+
 // one picker of groups is open at a time, and a click elsewhere closes it
 document.addEventListener("click", (event) => {
     for (const picker of document.querySelectorAll("details.picker[open]")) {

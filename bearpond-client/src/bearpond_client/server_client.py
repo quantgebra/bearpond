@@ -193,6 +193,16 @@ class ServerClient:
         return result
 
     # ------------------------------------------------------------------------------------------------------------------
+    def rename_repository(self, old_name: str, new_name: str) -> types.RepositoryInfo:
+        body: types.RenameRepositoryRequest = types.RenameRepositoryRequest(name=new_name)
+        response: httpx.Response = self._client.patch(
+            f"/repos/{old_name}", json=body.model_dump(), headers=self._headers()
+        )
+        self._raise_for_status(response)
+        result: types.RepositoryInfo = types.RepositoryInfo.model_validate_json(response.text)
+        return result
+
+    # ------------------------------------------------------------------------------------------------------------------
     def get_manifest(self, seq: int | None = None) -> types.Manifest:
         params: dict[str, int] = {}
         if seq is not None:

@@ -92,6 +92,48 @@ class AuthSettingsService:
         self._current_config.config = new_config
 
     # ------------------------------------------------------------------------------------------------------------------
+    def rename_subject_grants(
+        self, session: orm.Session, subject_kind: str, old_subject: str, new_subject: str
+    ) -> None:
+        has_renamed_grants: bool = False
+        updated_rules: list[grant_rule.GrantRule] = []
+        for rule in self._current_config.config.rules:
+            updated_grants: list[grant.Grant] = []
+            for each_grant in rule.grants:
+                is_matching_subject: bool = (
+                    each_grant.subject_kind == subject_kind and each_grant.subject == old_subject
+                )
+                if is_matching_subject:
+                    has_renamed_grants = True
+                    rewritten_grant: grant.Grant = grant.Grant(
+                        permission=each_grant.permission,
+                        subject=new_subject,
+                        subject_kind=each_grant.subject_kind,
+                    )
+                    if rewritten_grant not in updated_grants:
+                        updated_grants.append(rewritten_grant)
+                elif each_grant not in updated_grants:
+                    updated_grants.append(each_grant)
+            if updated_grants:
+                updated_rule: grant_rule.GrantRule = grant_rule.GrantRule(
+                    role_name=rule.role_name, grants=updated_grants
+                )
+                updated_rules.append(updated_rule)
+
+        if has_renamed_grants:
+            current_settings: auth_config.StoredAuthSettings = auth_config.StoredAuthSettings(
+                session_duration_minutes=self._current_config.config.session_duration_minutes,
+                is_local_enabled=self._current_config.config.is_local_enabled,
+            )
+            new_config: auth_config.AuthConfig = self._current_config.config.with_settings(
+                current_settings, updated_rules
+            )
+            self._ensure_roles_of(session, updated_rules)
+            auth_settings_record.AuthSettingsRecord.save_stored_settings(session, current_settings)
+            grant_rule_record.GrantRuleRecord.replace_all(session, updated_rules)
+            self._current_config.config = new_config
+
+    # ------------------------------------------------------------------------------------------------------------------
     def remove_subject_grants(self, session: orm.Session, subject_kind: str, subject: str) -> None:
         has_removed_grants: bool = False
         kept_rules: list[grant_rule.GrantRule] = []

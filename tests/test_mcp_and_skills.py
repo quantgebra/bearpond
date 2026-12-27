@@ -16,6 +16,7 @@ from sqlalchemy import orm
 import conftest
 from bearpond_client import bearpond_client
 from bearpond_client import cli
+from bearpond_client import server_client
 from bearpond_server import config
 from bearpond_server import repository
 from bearpond_server import server as server_module
@@ -310,6 +311,7 @@ def test_05_server_skill_is_downloadable_as_markdown_and_zip_and_linked_in_ui(
         )
         assert logged_in.status_code == 303
         repos_page: httpx.Response = browser.get("/repositories")
+        llm_tools_page: httpx.Response = browser.get("/llm-tools")
         keys_page: httpx.Response = browser.get("/account/keys")
         zip_response: httpx.Response = browser.get("/skills/bearpond-server.zip")
 
@@ -321,7 +323,14 @@ def test_05_server_skill_is_downloadable_as_markdown_and_zip_and_linked_in_ui(
     assert "name: bearpond-server" in md_response.text
     assert 'filename="SKILL.md"' in md_response.headers["content-disposition"]
 
-    assert "/skills/bearpond-server.zip" in repos_page.text
+    assert 'href="/llm-tools"' in repos_page.text
+    assert llm_tools_page.status_code == 200
+    assert "/skills/bearpond-server.zip" in llm_tools_page.text
+    assert "/skills/bearpond-server/SKILL.md" in llm_tools_page.text
+    assert "bearpond skill install" in llm_tools_page.text
+    assert "mcpServers" in llm_tools_page.text
+    assert "list_repositories" in llm_tools_page.text
+    assert "browse_repository" in llm_tools_page.text
     assert "/skills/bearpond-server.zip" in keys_page.text
     assert "/mcp" in keys_page.text
     assert zip_response.status_code == 200
@@ -398,3 +407,64 @@ def test_07_client_cli_shows_and_installs_bundled_skill(
     assert installed_path.is_file()
     assert installed_path.read_text(encoding="utf-8") == shown_text
     assert str(installed_path) in install_out
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_08_client_renames_server_repository_and_repoints_existing_workspace_remote(
+    live_server: str,
+    repo: repository.Repository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    conftest.commit_files(repo, {PATH_JAN: BYTES_JAN})
+
+    # clone the repository under its original name
+    workdir: Path = tmp_path / "mirror"
+    bearpond_client.BearpondClient.clone(live_server, conftest.REPO_NAME, workdir)
+    capsys.readouterr()
+    monkeypatch.chdir(workdir)
+
+    cli.cmd_remote(argparse.Namespace(target=None, offline=False, token=None))
+    initial_remote_out: str = capsys.readouterr().out.strip()
+    assert initial_remote_out == f"{live_server}/{conftest.REPO_NAME}"
+
+    # rename the repository on the server via `bearpond repo-rename`
+    cli.cmd_repo_rename(
+        argparse.Namespace(url=f"{live_server}/{conftest.REPO_NAME}", new_name="equities-v2", token=None)
+    )
+    rename_out: str = capsys.readouterr().out
+    assert f"Renamed repository: {live_server}/{conftest.REPO_NAME} -> {live_server}/equities-v2" in rename_out
+
+    # pulling before updating the workspace remote fails with 404, and mistyping the new repo name is caught
+    with pytest.raises(server_client.BearpondError, match="404"):
+        cli.cmd_pull(argparse.Namespace(token=None, dry_run=False, seq=None, query=None))
+    with pytest.raises(server_client.BearpondError, match="no such repository"):
+        cli.cmd_remote(argparse.Namespace(target="typo-repo-name", offline=False, token=None))
+
+    # repoint the workspace by bare repo name (keeping the server URL), then commit and pull seamlessly
+    cli.cmd_remote(argparse.Namespace(target="equities-v2", offline=False, token=None))
+    updated_remote_out: str = capsys.readouterr().out
+    assert f"{live_server}/{conftest.REPO_NAME} -> {live_server}/equities-v2" in updated_remote_out
+
+    cli.cmd_remote(argparse.Namespace(target=None, offline=False, token=None))
+    assert capsys.readouterr().out.strip() == f"{live_server}/equities-v2"
+
+    feb_file: Path = workdir / PATH_FEB
+    feb_file.parent.mkdir(parents=True, exist_ok=True)
+    feb_file.write_bytes(BYTES_FEB)
+    cli.cmd_add(argparse.Namespace(stage_all=False, paths=[feb_file]))
+    cli.cmd_commit(argparse.Namespace(token=None, message="add february after rename", if_staged=False))
+    capsys.readouterr()
+
+    cli.cmd_repo_info(argparse.Namespace(url=None, token=None))
+    info_after_commit: str = capsys.readouterr().out
+    assert f"{live_server}/equities-v2 — manifest-00000002" in info_after_commit
+    assert "files:       2" in info_after_commit
+
+    # full URL and --offline updates also work
+    cli.cmd_remote(argparse.Namespace(target=f"{live_server}/equities-v2", offline=True, token=None))
+    capsys.readouterr()
+    cli.cmd_pull(argparse.Namespace(token=None, dry_run=False, seq=None, query=None))
+    pull_out: str = capsys.readouterr().out
+    assert "manifest-00000002: 2 files (0 to download, 0 to delete)" in pull_out

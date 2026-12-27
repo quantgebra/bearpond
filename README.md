@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/images/repo-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
+  <img src="./docs/images/repository-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
 </p>
 
 <p align="center">
@@ -154,7 +154,7 @@ Three rules keep concurrent writers honest:
 
 ### Verified local workspaces & subset mirrors
 
-* Git-like offline staging (`bearpond add`, `bearpond rm`, `bearpond status`) backed by `.bearpond/workspace.sqlite`
+* Git-like offline staging (`bearpond add`, `bearpond rm`, `bearpond status`) and remote repointing (`bearpond remote`) backed by `.bearpond/workspace.sqlite`
 * Fast drift detection via `(mtime_ns, size)` stat caching before SHA-256 re-hashing
 * Incremental pulls via `/manifest-diff` that transfer only net changed bytes since the workspace's current `seq`
 * Subset clones and filtered mirrors (`--query "exchange=NYSE,year=2026" --query "exchange=NASDAQ,year=2026"`, evaluated as an OR of AND-groups)
@@ -162,8 +162,9 @@ Three rules keep concurrent writers honest:
 
 ### Server-rendered Web UI
 
-* Built into the same FastAPI process with dark and light themes and zero JavaScript build step
-* Administrator repository creation (`/repositories/new`) and repository settings with modal confirmation-guarded deletion (`/repositories/<name>/settings`)
+* Built into the same FastAPI process with dark and light themes, `Data` / `Integrate` / `Admin` sidebar navigation, and zero JavaScript build step
+* Administrator repository creation (`/repositories/new`) and repository settings with in-place repository renaming and modal confirmation-guarded deletion (`/repositories/<name>/settings`)
+* Dedicated `LLM tools` page (`/llm-tools`) with copyable MCP client configurations and agent skill installation commands
 * S3-style prefix/directory browsing, file sizes, SHA-256 digests, and direct file downloads
 * Paginated commit history and per-commit change inspection (`+added -removed ~updated`)
 
@@ -171,18 +172,19 @@ Three rules keep concurrent writers honest:
 
 * Powered by `barnowl-py` (`barnowl-auth`, `barnowl-rbac`, `barnowl-http`)
 * Local accounts provisioned via one-time invitation and password-reset links (Argon2id password hashing; SHA-256 hashed bearer tokens)
-* OpenID Connect (OIDC) SSO with PKCE, `RS256` / `ES256` / `EdDSA` / `HS256` ID-token verification, dry-run login & claim inspector, and inline OIDC group → BearPond role mapping
-* Role-based access rules (`view`, `read`, `write`, `admin`) scoped globally or to individual repositories
-* Personal and non-interactive service-account `bp_...` API keys with optional expiration and read-only enforcement
+* OpenID Connect (OIDC) SSO (`/admin/auth`) with PKCE, `RS256` / `ES256` / `EdDSA` / `HS256` ID-token verification, and dry-run login & claim inspector
+* Role-based access rules (`view`, `read`, `write`, `admin`) and OIDC group → BearPond role mappings (`/admin/roles`) scoped globally or to individual repositories
+* Personal and non-interactive service-account `bp_...` API keys (`/account/keys`) with optional expiration and read-only enforcement
 
 ## View more screenshots
 
 See the [full Web UI screenshot gallery](docs/screenshots.md) for additional views:
 
 * [Repository browser and commit history](docs/screenshots.md#repository-browser) — Hive partition navigation, file SHA-256 digests, downloads, and recent commits
-* [Repositories dashboard](docs/screenshots.md#repositories-dashboard) — repository totals, live search, server skill download, and new-repository navigation
-* [Repository settings and danger zone](docs/screenshots.md#repository-settings) — CLI clone command, role access summary, and modal confirmation-guarded repository deletion
-* [Role-based access rules and OIDC group mappings](docs/screenshots.md#access-control) — global and per-repository role permissions, OIDC providers, and group-to-role mappings
+* [Repositories dashboard](docs/screenshots.md#repositories-dashboard) — repository totals, live search, and new-repository navigation
+* [Repository settings and danger zone](docs/screenshots.md#repository-settings) — repository renaming, CLI clone command, role access summary, and modal confirmation-guarded repository deletion
+* [LLM tools and MCP integration](docs/screenshots.md#llm-tools) — downloadable agent skills, ready-to-copy MCP configuration snippets, and read-only tool catalog
+* [Roles, permission rules, and OIDC group mappings](docs/screenshots.md#access-control) — global and per-repository role permissions and OIDC group-to-role mappings
 
 ## AI and MCP integration
 

@@ -62,7 +62,7 @@ When `auth.mode: enforced` is active:
 - **Permissions & default roles:**
   - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create and delete repositories, manage users/roles/rules/providers).
   - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
-  - Administrators create repositories at `/repositories/new` (or REST `POST /repos`), configure or delete repositories from `/repositories/<repo_name>/settings` (or REST `DELETE /repos/<repo_name>`), manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
+  - Administrators create repositories at `/repositories/new` (or REST `POST /repos`), rename or delete repositories from `/repositories/<repo_name>/settings` (or REST `PATCH /repos/<repo_name>` and `DELETE /repos/<repo_name>`; existing local clones repoint via `bearpond remote <server>/<new_name>`), configure OIDC providers, dry-run OIDC claim inspection, and local login/session settings at `/admin/auth` (`-> /auth/oidc/<provider>/inspect`), manage roles, global or per-repository grant rules, and OIDC group mappings at `/admin/roles`, manage users at `/admin/users`, view MCP & agent skill installation snippets at `/llm-tools`, and create service accounts + `bp_...` API keys at `/account/keys` (which can optionally be capped to read-only access).
 
 ## 4. Connecting MCP Clients (`POST /mcp`)
 

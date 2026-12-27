@@ -84,6 +84,11 @@ bearpond pull --query year=2026 month=11 --query year=2026 month=12
 
 # Expand a filtered workspace back to a full mirror
 bearpond pull --query
+
+# Show the workspace's configured remote (<server>/<repo>), or repoint after a server repository rename
+bearpond remote
+bearpond remote https://bearpond.example.com/renamed-equities
+# (or pass just the new repo name to keep the workspace's current server URL: `bearpond remote renamed-equities`)
 ```
 
 ## 3. Querying a Pulled Mirror Locally
@@ -105,8 +110,9 @@ df = duckdb.sql(
 Staging is offline and local; `commit` performs `begin` -> streaming upload -> atomic `commit` in one transaction (and aborts automatically on error).
 
 ```bash
-# Create a brand-new repository on the server (requires admin permission)
+# Create or rename a repository on the server (requires admin permission)
 bearpond repo-create https://bearpond.example.com/new-dataset
+bearpond repo-rename https://bearpond.example.com/new-dataset renamed-dataset
 
 # Inside a cloned workspace: stage new/modified files or directories, and stage removals
 bearpond add ./year=2026/month=12/bars.parquet

@@ -140,12 +140,35 @@ def test_01_only_administrators_see_the_admin_pages(admin: httpx.Client, enforce
     with httpx.Client(base_url=enforced_url, timeout=30.0) as viewer:
         accept_invite(viewer, link_url)
         viewer_listing: httpx.Response = viewer.get("/repositories")
+        viewer_llm_tools: httpx.Response = viewer.get("/llm-tools")
+        viewer_auth: httpx.Response = viewer.get("/admin/auth")
+        viewer_roles: httpx.Response = viewer.get("/admin/roles")
         viewer_users: httpx.Response = viewer.get("/admin/users")
     admin_listing: httpx.Response = admin.get("/repositories")
+    legacy_access: httpx.Response = admin.get("/admin/access")
+    legacy_groups: httpx.Response = admin.get("/admin/groups")
 
-    assert 'href="/admin/users"' in admin_listing.text
+    # both viewers and administrators see Data and Integrate, with the user's footer name linking to /account
+    assert 'href="/llm-tools"' in viewer_listing.text
+    assert 'href="/account/keys"' in viewer_listing.text
+    assert 'href="/account"' in viewer_listing.text
+    assert viewer_llm_tools.status_code == 200
+
+    # only administrators see Admin -> Authentication, Roles, Users (in that order, below Integrate)
+    assert admin_listing.text.index('href="/llm-tools"') < admin_listing.text.index('href="/account/keys"')
+    assert admin_listing.text.index('href="/account/keys"') < admin_listing.text.index('href="/admin/auth"')
+    assert admin_listing.text.index('href="/admin/auth"') < admin_listing.text.index('href="/admin/roles"')
+    assert admin_listing.text.index('href="/admin/roles"') < admin_listing.text.index('href="/admin/users"')
+    assert 'href="/admin/auth"' not in viewer_listing.text
+    assert 'href="/admin/roles"' not in viewer_listing.text
     assert 'href="/admin/users"' not in viewer_listing.text
+    assert viewer_auth.status_code == 403
+    assert viewer_roles.status_code == 403
     assert viewer_users.status_code == 403
+    assert legacy_access.status_code == 303
+    assert legacy_access.headers["location"] == "/admin/auth"
+    assert legacy_groups.status_code == 303
+    assert legacy_groups.headers["location"] == "/admin/roles"
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -238,38 +261,38 @@ def test_06_a_new_password_link_lets_the_person_choose_another_password(admin: h
 # ----------------------------------------------------------------------------------------------------------------------
 def test_07_groups_are_added_described_and_removed_when_nothing_depends_on_them(admin: httpx.Client) -> None:
     added: httpx.Response = post_form(
-        admin, "/admin/groups", "/admin/groups", {"group_name": "research", "description": "the quants"}
+        admin, "/admin/roles", "/admin/roles", {"group_name": "research", "description": "the quants"}
     )
-    duplicate: httpx.Response = post_form(admin, "/admin/groups", "/admin/groups", {"group_name": "research"})
+    duplicate: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles", {"group_name": "research"})
     described: httpx.Response = post_form(
-        admin, "/admin/groups", "/admin/groups/research/describe", {"description": "the quant researchers"}
+        admin, "/admin/roles", "/admin/roles/research/describe", {"description": "the quant researchers"}
     )
-    listed: httpx.Response = admin.get("/admin/groups")
-    removed: httpx.Response = post_form(admin, "/admin/groups", "/admin/groups/research/delete", {})
-    administrators: httpx.Response = post_form(admin, "/admin/groups", "/admin/groups/administrators/delete", {})
+    listed: httpx.Response = admin.get("/admin/roles")
+    removed: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles/research/delete", {})
+    administrators: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles/administrators/delete", {})
 
     assert added.status_code == 303
     assert duplicate.status_code == 409
     assert described.status_code == 303
     assert 'value="the quant researchers"' in listed.text
     assert removed.status_code == 303
-    assert "the quant researchers" not in admin.get("/admin/groups").text
+    assert "the quant researchers" not in admin.get("/admin/roles").text
     assert administrators.status_code == 409
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_08_a_rule_gives_a_group_one_repository(admin: httpx.Client, enforced_url: str) -> None:
-    post_form(admin, "/admin/groups", "/admin/groups", {"group_name": "research"})
+    post_form(admin, "/admin/roles", "/admin/roles", {"group_name": "research"})
     added: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/rules",
+        "/admin/roles",
+        "/admin/roles/rules",
         {"group_name": "research", "permission_name": "read", "repo_name": "alpha"},
     )
     again: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/rules",
+        "/admin/roles",
+        "/admin/roles/rules",
         {"group_name": "research", "permission_name": "read", "repo_name": "alpha"},
     )
     link_url: str = invite(admin, "rita", ["research"])
@@ -290,54 +313,56 @@ def test_08_a_rule_gives_a_group_one_repository(admin: httpx.Client, enforced_ur
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_09_a_rule_is_removed_unless_that_would_lock_everyone_out(admin: httpx.Client) -> None:
-    access: httpx.Response = admin.get("/admin/access")
+    roles_page: httpx.Response = admin.get("/admin/roles")
     rows: list[str] = []
-    for chunk in access.text.split("<tr>"):
+    for chunk in roles_page.text.split("<tr>"):
         rows.append(chunk.split("</tr>")[0])
     administrators_indexes: re.Match[str] | None = None
     viewers_indexes: re.Match[str] | None = None
     index_pattern: str = r'name="rule_index" value="(\d+)">\s*<input type="hidden" name="grant_index" value="(\d+)"'
     for row in rows:
-        if "administrators" in row:
+        if "administrators" in row and "rule_index" in row:
             administrators_indexes = re.search(index_pattern, row)
-        if ">viewers<" in row:
+        if "</span>viewers</span>" in row and "rule_index" in row:
             viewers_indexes = re.search(index_pattern, row)
     assert administrators_indexes is not None
     assert viewers_indexes is not None
 
     locked_out: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/rules/delete",
+        "/admin/roles",
+        "/admin/roles/rules/delete",
         {"rule_index": administrators_indexes.group(1), "grant_index": administrators_indexes.group(2)},
     )
     removed: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/rules/delete",
+        "/admin/roles",
+        "/admin/roles/rules/delete",
         {"rule_index": viewers_indexes.group(1), "grant_index": viewers_indexes.group(2)},
     )
 
     assert locked_out.status_code == 400
     assert "nobody who can administer" in locked_out.text
     assert removed.status_code == 303
-    assert "</span>viewers</span>" not in admin.get("/admin/access").text
+    assert 'action="/admin/roles/rules/delete"' in admin.get("/admin/roles").text
+    remaining_rules_section: str = admin.get("/admin/roles").text.split('id="permission-rules"', 1)[1]
+    assert "</span>viewers</span>" not in remaining_rules_section
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_10_the_login_settings_are_changed_unless_that_would_lock_everyone_out(admin: httpx.Client) -> None:
     longer: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/settings",
+        "/admin/auth",
+        "/admin/auth/settings",
         {"session_duration_minutes": "60", "is_local_enabled": "on"},
     )
     no_local_logins: httpx.Response = post_form(
-        admin, "/admin/access", "/admin/access/settings", {"session_duration_minutes": "60"}
+        admin, "/admin/auth", "/admin/auth/settings", {"session_duration_minutes": "60"}
     )
 
     assert longer.status_code == 303
-    assert 'value="60"' in admin.get("/admin/access").text
+    assert 'value="60"' in admin.get("/admin/auth").text
     assert no_local_logins.status_code == 400
     assert "lock everyone out" in no_local_logins.text
 
@@ -360,15 +385,15 @@ def test_11_an_oidc_provider_is_added_with_its_secret_changed_and_removed(
         "logout": "standard",
     }
     bad_issuer: httpx.Response = post_form(
-        admin, "/admin/access/providers/new", "/admin/access/providers", {**provider, "issuer": "auth.example.com"}
+        admin, "/admin/auth/providers/new", "/admin/auth/providers", {**provider, "issuer": "auth.example.com"}
     )
-    added: httpx.Response = post_form(admin, "/admin/access/providers/new", "/admin/access/providers", provider)
-    access: httpx.Response = admin.get("/admin/access")
-    edit_page: httpx.Response = admin.get("/admin/access/providers/authentik")
+    added: httpx.Response = post_form(admin, "/admin/auth/providers/new", "/admin/auth/providers", provider)
+    auth_page: httpx.Response = admin.get("/admin/auth")
+    edit_page: httpx.Response = admin.get("/admin/auth/providers/authentik")
     changed: httpx.Response = post_form(
         admin,
-        "/admin/access/providers/authentik",
-        "/admin/access/providers/authentik",
+        "/admin/auth/providers/authentik",
+        "/admin/auth/providers/authentik",
         {**provider, "secret": "", "label": "Staff login"},
     )
     login_page: httpx.Response = admin.get("/login")
@@ -378,29 +403,29 @@ def test_11_an_oidc_provider_is_added_with_its_secret_changed_and_removed(
         )
         assert provider_record is not None
         stored_secret: str | None = provider_record.client_secret
-    removed: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/authentik/delete", {})
+    removed: httpx.Response = post_form(admin, "/admin/auth", "/admin/auth/providers/authentik/delete", {})
 
     assert bad_issuer.status_code == 400
     assert "An issuer is an https or http address." in bad_issuer.text
     assert 'value="Company login"' in bad_issuer.text
     assert added.status_code == 303
-    assert "Company login" in access.text
-    assert "stored" in access.text
+    assert "Company login" in auth_page.text
+    assert "stored" in auth_page.text
     assert "http://127.0.0.1:8000/auth/oidc/authentik/callback" in edit_page.text
     assert "s3cret-from-the-provider" not in edit_page.text
     assert changed.status_code == 303
     assert stored_secret == "s3cret-from-the-provider"
     assert "Continue with Staff login" in login_page.text
     assert removed.status_code == 303
-    assert "authentik" not in admin.get("/admin/access").text
+    assert "authentik" not in admin.get("/admin/auth").text
 
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_12_an_admin_form_without_the_secret_of_the_page_is_refused(admin: httpx.Client) -> None:
-    forged: httpx.Response = admin.post("/admin/groups", data={"_csrf": "forged", "group_name": "sneaky"})
+    forged: httpx.Response = admin.post("/admin/roles", data={"_csrf": "forged", "group_name": "sneaky"})
 
     assert forged.status_code == 403
-    assert "sneaky" not in admin.get("/admin/groups").text
+    assert "sneaky" not in admin.get("/admin/roles").text
 
 
 # ======================================================================================================================
@@ -525,8 +550,8 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
 
     added_provider: httpx.Response = post_form(
         admin,
-        "/admin/access/providers/new",
-        "/admin/access/providers",
+        "/admin/auth/providers/new",
+        "/admin/auth/providers",
         {
             "provider_name": "idp",
             "label": "Company SSO",
@@ -544,12 +569,12 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
     assert added_provider.status_code == 303
     mapped_group: httpx.Response = post_form(
         admin,
-        "/admin/groups",
-        "/admin/groups/map",
+        "/admin/roles",
+        "/admin/roles/map",
         {"provider_name": "idp", "provider_group_name": "idp-writers", "group_name": "writers"},
     )
     assert mapped_group.status_code == 303
-    assert 'href="/auth/oidc/idp/inspect"' in admin.get("/admin/access").text
+    assert 'href="/auth/oidc/idp/inspect"' in admin.get("/admin/auth").text
 
     # dry-run claim inspection verifies claims and mapped roles without creating alice or replacing admin's session
     inspect_start: httpx.Response = admin.get("/auth/oidc/idp/inspect")
@@ -645,8 +670,8 @@ def test_14_an_oidc_provider_without_jwks_signing_keys_is_flagged_by_try_it_insp
 
     added_provider: httpx.Response = post_form(
         admin,
-        "/admin/access/providers/new",
-        "/admin/access/providers",
+        "/admin/auth/providers/new",
+        "/admin/auth/providers",
         {
             "provider_name": "idp",
             "label": "Authentik SSO",
@@ -663,8 +688,8 @@ def test_14_an_oidc_provider_without_jwks_signing_keys_is_flagged_by_try_it_insp
     )
     assert added_provider.status_code == 303
 
-    # clicking "Try it" flags the empty {} JWKS document right on the Access page
-    try_it_empty: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/idp/check", {})
+    # clicking "Check discovery" flags the empty {} JWKS document right on the Authentication page
+    try_it_empty: httpx.Response = post_form(admin, "/admin/auth", "/admin/auth/providers/idp/check", {})
 
     # clicking "Inspect claims" renders a clean 400 inspection failure page instead of a 500 error
     inspect_start: httpx.Response = admin.get("/auth/oidc/idp/inspect")
@@ -677,9 +702,9 @@ def test_14_an_oidc_provider_without_jwks_signing_keys_is_flagged_by_try_it_insp
         login_callback: str = idp.approve(login_start.headers["location"], alice_claims)
         login_finish: httpx.Response = browser.get(f"/auth/oidc/idp/callback?{urlparse(login_callback).query}")
 
-    # once a signing key is enabled on the provider, "Try it" force-refreshes /jwks and succeeds
+    # once a signing key is enabled on the provider, "Check discovery" force-refreshes /jwks and succeeds
     idp.jwks_override = None
-    try_it_fixed: httpx.Response = post_form(admin, "/admin/access", "/admin/access/providers/idp/check", {})
+    try_it_fixed: httpx.Response = post_form(admin, "/admin/auth", "/admin/auth/providers/idp/check", {})
 
     assert try_it_empty.status_code == 400
     assert "no signing keys" in try_it_empty.text
@@ -709,8 +734,8 @@ def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_grou
 
     added_provider: httpx.Response = post_form(
         admin,
-        "/admin/access/providers/new",
-        "/admin/access/providers",
+        "/admin/auth/providers/new",
+        "/admin/auth/providers",
         {
             "provider_name": "authentik",
             "label": "Authentik",
@@ -727,36 +752,38 @@ def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_grou
     )
     assert added_provider.status_code == 303
 
-    # a 5-part JWE token fails login cleanly and displays an actionable diagnostic right on /admin/access
+    # a 5-part JWE token fails login cleanly and displays an actionable diagnostic right on /admin/auth
     idp.id_token_override = "eyJhbGciOiJSU0EtT0FFUCJ9.key.iv.ciphertext.tag"
     with httpx.Client(base_url=enforced_url, timeout=30.0) as bob_browser:
         jwe_start: httpx.Response = bob_browser.get("/auth/oidc/authentik/login")
         jwe_callback: str = idp.approve(jwe_start.headers["location"], bob_claims)
         jwe_finish: httpx.Response = bob_browser.get(f"/auth/oidc/authentik/callback?{urlparse(jwe_callback).query}")
-    access_with_error: httpx.Response = admin.get("/admin/access")
+    auth_with_error: httpx.Response = admin.get("/admin/auth")
 
-    # clearing Encryption Key leaves Authentik's default HS256 + {} JWKS, which logs in and maps right on /admin/access
+    # clearing Encryption Key leaves Authentik's default HS256 + {} JWKS, which logs in and maps on /admin/roles
     idp.id_token_override = None
-    mapped_on_access: httpx.Response = post_form(
+    mapped_on_roles: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/mappings",
+        "/admin/roles",
+        "/admin/roles/map",
         {"provider_name": "authentik", "provider_group_name": "authentik Admins", "group_name": "administrators"},
     )
     with httpx.Client(base_url=enforced_url, timeout=30.0) as bob_browser:
         hs_start: httpx.Response = bob_browser.get("/auth/oidc/authentik/login")
         hs_callback: str = idp.approve(hs_start.headers["location"], bob_claims)
         hs_finish: httpx.Response = bob_browser.get(f"/auth/oidc/authentik/callback?{urlparse(hs_callback).query}")
-        bob_admin_access: httpx.Response = bob_browser.get("/admin/access")
+        bob_admin_auth: httpx.Response = bob_browser.get("/admin/auth")
+        bob_admin_roles: httpx.Response = bob_browser.get("/admin/roles")
 
     assert jwe_finish.status_code == 303
-    assert "Last OIDC error" in access_with_error.text
-    assert "encrypted (JWE) id token" in access_with_error.text
-    assert mapped_on_access.status_code == 303
+    assert "Last OIDC error" in auth_with_error.text
+    assert "encrypted (JWE) id token" in auth_with_error.text
+    assert mapped_on_roles.status_code == 303
     assert hs_finish.status_code == 303
-    assert bob_admin_access.status_code == 200
-    assert "authentik Admins" in bob_admin_access.text
-    assert "Last OIDC error" not in bob_admin_access.text
+    assert bob_admin_auth.status_code == 200
+    assert "Last OIDC error" not in bob_admin_auth.text
+    assert bob_admin_roles.status_code == 200
+    assert "authentik Admins" in bob_admin_roles.text
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -813,8 +840,8 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     # /repositories/<name> links to /repositories/<name>/settings, where the confirmation dialog gates deletion
     added_rule: httpx.Response = post_form(
         admin,
-        "/admin/access",
-        "/admin/access/rules",
+        "/admin/roles",
+        "/admin/roles/rules",
         {"group_name": "viewers", "permission_name": "read", "repo_name": "equities-daily"},
     )
     repo_page: httpx.Response = admin.get("/repositories/equities-daily")
@@ -834,7 +861,7 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     )
     repos_after_delete: httpx.Response = admin.get("/repositories")
     deleted_page: httpx.Response = admin.get("/repositories/equities-daily")
-    access_after_delete: httpx.Response = admin.get("/admin/access")
+    roles_after_delete: httpx.Response = admin.get("/admin/roles")
 
     assert added_rule.status_code == 303
     assert 'href="/repositories/equities-daily/settings"' in repo_page.text
@@ -851,4 +878,62 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     assert deleted.headers["location"] == "/repositories"
     assert ">equities-daily</a>" not in repos_after_delete.text
     assert deleted_page.status_code == 404
-    assert "/repositories/equities-daily" not in access_after_delete.text
+    assert "/repositories/equities-daily" not in roles_after_delete.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_17_an_administrator_renames_a_repository_from_its_settings_page(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    writer_link: str = invite(admin, "walt", ["writers"])
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as writer:
+        accept_invite(writer, writer_link)
+        writer_rename_attempt: httpx.Response = post_form(
+            writer, "/repositories/alpha", "/repositories/alpha/rename", {"new_name": "alpha-hijack"}
+        )
+
+    post_form(
+        admin,
+        "/admin/roles",
+        "/admin/roles/rules",
+        {"group_name": "viewers", "permission_name": "read", "repo_name": "alpha"},
+    )
+    empty_rename: httpx.Response = post_form(
+        admin, "/repositories/alpha/settings", "/repositories/alpha/rename", {"new_name": "   "}
+    )
+    reserved_rename: httpx.Response = post_form(
+        admin, "/repositories/alpha/settings", "/repositories/alpha/rename", {"new_name": "new"}
+    )
+    invalid_rename: httpx.Response = post_form(
+        admin, "/repositories/alpha/settings", "/repositories/alpha/rename", {"new_name": "bad/name"}
+    )
+    collision_rename: httpx.Response = post_form(
+        admin, "/repositories/alpha/settings", "/repositories/alpha/rename", {"new_name": "beta"}
+    )
+    renamed: httpx.Response = post_form(
+        admin, "/repositories/alpha/settings", "/repositories/alpha/rename", {"new_name": "alpha-v2"}
+    )
+    redirected_settings: httpx.Response = admin.get(renamed.headers["location"])
+    old_repo_page: httpx.Response = admin.get("/repositories/alpha")
+    new_repo_page: httpx.Response = admin.get("/repositories/alpha-v2")
+    roles_after_rename: httpx.Response = admin.get("/admin/roles")
+
+    assert writer_rename_attempt.status_code == 403
+    assert empty_rename.status_code == 400
+    assert "Enter a repository name." in empty_rename.text
+    assert reserved_rename.status_code == 400
+    assert '"new" is reserved and cannot be used as a repository name.' in html.unescape(reserved_rename.text)
+    assert invalid_rename.status_code == 400
+    assert "is not a valid repository name." in invalid_rename.text
+    assert collision_rename.status_code == 409
+    assert 'There is already a repository named "beta".' in html.unescape(collision_rename.text)
+    assert renamed.status_code == 303
+    assert renamed.headers["location"] == "/repositories/alpha-v2/settings?renamed_from=alpha"
+    assert redirected_settings.status_code == 200
+    assert 'Renamed repository "alpha" to "alpha-v2".' in html.unescape(redirected_settings.text)
+    assert "bearpond remote " in redirected_settings.text
+    assert old_repo_page.status_code == 404
+    assert new_repo_page.status_code == 200
+    assert "year=2024/" in new_repo_page.text
+    assert 'href="/repositories/alpha-v2"' in roles_after_rename.text
+    assert 'href="/repositories/alpha"' not in roles_after_rename.text

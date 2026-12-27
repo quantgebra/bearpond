@@ -218,6 +218,36 @@ class BearpondClient:
         return self._load_config().repo
 
     # ------------------------------------------------------------------------------------------------------------------
+    def get_remote(self) -> WorkspaceConfig:
+        return self._load_config()
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def set_remote(
+        self,
+        server_url: str,
+        repo: str,
+        server: server_client.ServerClient | None = None,
+    ) -> WorkspaceConfig:
+        cleaned_server: str = server_url.strip().rstrip("/")
+        if cleaned_server.endswith("/repos"):
+            cleaned_server = cleaned_server[: -len("/repos")]
+        cleaned_repo: str = repo.strip().strip("/")
+        if not cleaned_server:
+            raise server_client.BearpondError("server URL must not be empty")
+        if not cleaned_repo or "/" in cleaned_repo:
+            raise server_client.BearpondError(f"invalid repository name: {repo}")
+
+        # require an initialized workspace so updating a remote never silently creates an empty state database
+        self._load_config()
+
+        if server is not None:
+            if cleaned_repo not in server.list_repositories():
+                raise server_client.BearpondError(f"no such repository on {cleaned_server}: {cleaned_repo}")
+
+        self._store.save_remote_config(cleaned_server, cleaned_repo)
+        return WorkspaceConfig(server=cleaned_server, repo=cleaned_repo)
+
+    # ------------------------------------------------------------------------------------------------------------------
     def connect(self, token: str | None = None) -> server_client.ServerClient:
         config: WorkspaceConfig = self._load_config()
         return server_client.ServerClient(config.server, config.repo, token=token)

@@ -3,6 +3,8 @@ from pathlib import Path
 import jinja2
 from pydantic import BaseModel
 
+from ..api import version
+
 TEMPLATES_DIR: Path = Path(__file__).parent / "templates"
 
 
@@ -101,6 +103,7 @@ class Shell(BaseModel):
     # ==================================================================================================================
     head: PageHead
     menu_groups: list[MenuGroup]
+    server_version: str = ""
 
 
 # ======================================================================================================================
@@ -113,7 +116,7 @@ class PageRenderer:
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
     def make_menu_groups(head: PageHead) -> list[MenuGroup]:
-        # the menu of the sidebar, grouped, with the entry of the page's section lit; a bare page has none
+        # the menu of the sidebar, grouped into Data, Integrate and Admin, with the entry of the page's section lit
         menu_groups: list[MenuGroup] = []
         if not head.is_bare:
             data_entries: list[MenuEntry] = [
@@ -125,37 +128,61 @@ class PageRenderer:
                 ),
             ]
             menu_groups.append(MenuGroup(heading="Data", entries=data_entries))
-            if head.user is not None and head.user.is_administrator:
-                admin_entries: list[MenuEntry] = [
-                    MenuEntry(
-                        href="/admin/users", label="Users", icon_name="users", is_current=head.section == "admin-users"
-                    ),
-                    MenuEntry(
-                        href="/admin/groups",
-                        label="Roles",
-                        icon_name="groups",
-                        is_current=head.section == "admin-groups",
-                    ),
-                    MenuEntry(
-                        href="/admin/access",
-                        label="Access",
-                        icon_name="shield",
-                        is_current=head.section == "admin-access",
-                    ),
-                ]
-                menu_groups.append(MenuGroup(heading="Admin", entries=admin_entries))
+
+            integrate_entries: list[MenuEntry] = [
+                MenuEntry(
+                    href="/llm-tools",
+                    label="LLM tools",
+                    icon_name="terminal",
+                    is_current=head.section == "llm-tools",
+                ),
+            ]
             if head.user is not None and not head.user.is_development:
-                account_entries: list[MenuEntry] = [
-                    MenuEntry(href="/account", label="Account", icon_name="user", is_current=head.section == "account"),
+                integrate_entries.append(
                     MenuEntry(
                         href="/account/keys",
                         label="API keys",
                         icon_name="key",
                         is_current=head.section == "account-keys",
+                    )
+                )
+            menu_groups.append(MenuGroup(heading="Integrate", entries=integrate_entries))
+
+            if head.user is not None and head.user.is_administrator:
+                admin_entries: list[MenuEntry] = [
+                    MenuEntry(
+                        href="/admin/auth",
+                        label="Authentication",
+                        icon_name="shield",
+                        is_current=head.section == "admin-auth",
+                    ),
+                    MenuEntry(
+                        href="/admin/roles",
+                        label="Roles",
+                        icon_name="groups",
+                        is_current=head.section == "admin-roles",
+                    ),
+                    MenuEntry(
+                        href="/admin/users",
+                        label="Users",
+                        icon_name="users",
+                        is_current=head.section == "admin-users",
                     ),
                 ]
-                menu_groups.append(MenuGroup(heading="You", entries=account_entries))
+                menu_groups.append(MenuGroup(heading="Admin", entries=admin_entries))
         return menu_groups
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def get_version_label() -> str:
+        raw_version: str = version.get_server_version()
+        version_label: str = ""
+        if raw_version != "unknown":
+            if raw_version.startswith("v"):
+                version_label = raw_version
+            else:
+                version_label = f"v{raw_version}"
+        return version_label
 
     # ==================================================================================================================
     # INSTANCE
@@ -178,5 +205,9 @@ class PageRenderer:
     def render(self, view_name: str, head: PageHead, page: BaseModel) -> str:
         # the page that the template makes of the page's model, inside the shell, as html
         template: jinja2.Template = self._environment.get_template(f"{view_name}.html")
-        shell: Shell = Shell(head=head, menu_groups=PageRenderer.make_menu_groups(head))
+        shell: Shell = Shell(
+            head=head,
+            menu_groups=PageRenderer.make_menu_groups(head),
+            server_version=PageRenderer.get_version_label(),
+        )
         return template.render(shell=shell, page=page)

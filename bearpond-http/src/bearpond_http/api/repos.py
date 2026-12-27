@@ -50,6 +50,19 @@ def create_repository(
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+@router.patch("/{repo_name}")
+def rename_repository(
+    repo_name: str,
+    request: types.RenameRepositoryRequest,
+    found: token_auth_gate.RequestAuth = Depends(dependencies.require_admin),
+    session: orm.Session = Depends(dependencies.get_session, scope="function"),
+    server: server_module.Server = Depends(dependencies.get_server),
+) -> types.RepositoryInfo:
+    renamed: repository.Repository = server.rename_repository(session, repo_name, request.name)
+    return types.RepositoryInfo(name=renamed.name)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 @router.delete("/{repo_name}", status_code=204)
 def delete_repository(
     repo_name: str,

@@ -389,6 +389,16 @@ class ObjectRecord(base.Base):
 
     # ------------------------------------------------------------------------------------------------------------------
     @staticmethod
+    def rename_repo(session: orm.Session, old_repo_name: str, new_repo_name: str) -> None:
+        statement: sqlalchemy.Update = (
+            sqlalchemy.update(ObjectRecord)
+            .where(ObjectRecord.repo_name == old_repo_name)
+            .values(repo_name=new_repo_name)
+        )
+        session.execute(statement)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
     def delete_by_repo(session: orm.Session, repo_name: str) -> None:
         statement: sqlalchemy.Delete = sqlalchemy.delete(ObjectRecord).where(ObjectRecord.repo_name == repo_name)
         session.execute(statement)

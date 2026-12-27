@@ -7,5 +7,8 @@
         <path d="M6.8 18.0c0-2.6 3.6-3.8 9.2-3.8s9.2 1.2 9.2 3.8c0 2.5-2.0 4.0-5.4 4.0-1.6 0-2.6-.6-3.8-.6s-2.2.6-3.8.6c-3.4 0-5.4-1.5-5.4-4.0Z" fill="currentColor"/>
         <path d="M4.6 24.4c3.2 2.4 7.2 3.4 11.4 3.4s8.2-1.0 11.4-3.4" stroke="var(--accent)" stroke-width="2.3" stroke-linecap="round"/>
     </svg>
-    <span class="brand-name">Bear<span class="brand-accent">Pond</span></span>
+    <span class="brand-text">
+        <span class="brand-name">Bear<span class="brand-accent">Pond</span></span>
+        {% if shell.server_version %}<span class="brand-version">{{ shell.server_version }}</span>{% endif %}
+    </span>
 </a>
