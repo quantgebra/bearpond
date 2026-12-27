@@ -344,3 +344,5 @@ def test_delete_repository_cleans_metadata_transactions_and_grants_while_preserv
         assert recreated.get_current_seq() == 0
         assert commit_record.CommitRecord.get_all_commits(session, "alpha") == []
         assert object_record.ObjectRecord.get_live_files_by_path(session, "alpha") == {}
+        with pytest.raises(repository.InvalidRepositoryNameError, match="invalid repository name: new"):
+            srv.create_repository(session, "new")

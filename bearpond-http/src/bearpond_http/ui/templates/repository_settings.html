@@ -1,0 +1,70 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ page.name }} settings</h1>
+        <p class="page-meta">Version #{{ page.seq }}<span class="meta-separator">|</span>{{ page.file_count }} files<span class="meta-separator">|</span>{{ page.size_text }}</p>
+    </div>
+    <a class="button" href="{{ page.repository_href }}">Back to repository</a>
+</div>
+
+<section class="panel narrow-panel">
+    <h2>Clone workspace</h2>
+    <p class="muted">Clone this repository onto a workstation or pipeline host with the BearPond CLI.</p>
+    <div class="copy-row"><input class="copy-field" value="{{ page.clone_command }}" readonly data-select-on-focus><button type="button" class="button" data-copy>Copy</button></div>
+</section>
+
+<div class="section-header narrow-panel">
+    <h2>Role access</h2>
+    <a class="button small" href="/admin/access">Manage access rules</a>
+</div>
+<div class="table-card narrow-panel">
+    <table>
+        <thead><tr><th>Role</th><th>Permissions</th><th>Scope</th></tr></thead>
+        <tbody>
+            {% for access_row in page.role_access_rows %}
+            <tr>
+                <td><span class="name-cell"><span class="tile">{% include "icons/groups.svg" %}</span>{{ access_row.role_name }}</span></td>
+                <td><div class="chips">{% for label in access_row.permission_labels %}<span class="chip">{{ label }}</span>{% endfor %}</div></td>
+                <td>{% if access_row.is_repository_scoped %}<code>{{ page.name }}</code>{% else %}<span class="muted">every repository</span>{% endif %}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3" class="empty">No role rules grant access to this repository.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<section class="panel narrow-panel danger-panel">
+    <h2>Danger zone</h2>
+    <div class="danger-row">
+        <div>
+            <strong>Delete this repository</strong>
+            <p class="muted">Once deleted, its commit history, file index, open transactions and repository-specific access rules cannot be recovered.</p>
+        </div>
+        <button type="button" class="button danger" data-dialog-open="delete-repo-dialog">Delete this repository</button>
+    </div>
+</section>
+
+<dialog class="modal" id="delete-repo-dialog" aria-labelledby="delete-repo-title"{% if page.is_delete_dialog_open %} open{% endif %}>
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 id="delete-repo-title">Delete {{ page.name }}?</h2>
+            <button type="button" class="icon-button" aria-label="Close" data-dialog-close>×</button>
+        </div>
+        <p class="alert alert-warning">This action cannot be undone. This permanently deletes <strong>{{ page.name }}</strong> (version #{{ page.seq }}, {{ page.file_count }} files), its commit history, open transactions and repository-specific access rules.</p>
+        {% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
+        <form method="post" action="{{ page.delete_action_path }}" class="stack" autocomplete="off">
+            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+            <label class="field">
+                <span>To confirm, type <code>{{ page.name }}</code> in the box below</span>
+                <input name="confirm_name" required placeholder="{{ page.name }}" autocomplete="off" data-confirm-input="{{ page.name }}">
+            </label>
+            <div class="row-actions modal-actions">
+                <button type="button" class="button" data-dialog-close>Cancel</button>
+                <button class="button danger-solid" data-confirm-submit>I understand, delete this repository</button>
+            </div>
+        </form>
+    </div>
+</dialog>
+{% endblock %}

@@ -62,7 +62,7 @@ When `auth.mode: enforced` is active:
 - **Permissions & default roles:**
   - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create and delete repositories, manage users/roles/rules/providers).
   - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
-  - Administrators create and delete repositories directly in the Web UI (`/repositories` and `/repositories/<repo_name>`, or via REST `POST /repos` and `DELETE /repos/<repo_name>`), manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
+  - Administrators create repositories at `/repositories/new` (or REST `POST /repos`), configure or delete repositories from `/repositories/<repo_name>/settings` (or REST `DELETE /repos/<repo_name>`), manage users (`/admin/users`), roles & OIDC group mappings (`/admin/groups`), grant rules & OIDC providers including dry-run OIDC claim inspection (`/admin/access` -> `/auth/oidc/<provider>/inspect`), and service accounts + `bp_...` API keys (`/account/keys`, which can optionally be capped to read-only access).
 
 ## 4. Connecting MCP Clients (`POST /mcp`)
 

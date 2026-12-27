@@ -1,33 +1,62 @@
-# BearPond
+<h1 align="center">BearPond</h1>
 
-<p>
-  <img src="./docs/images/repository-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
+<p align="center">
+  <strong>Self-hosted transactional data lake and sync client — where bears (Pandas and Polars) come to play.</strong>
 </p>
 
-**Self-hosted transactional data lake and sync client — where bears (Pandas and Polars) come to play.**
+<p align="center">
+  <img src="./docs/images/repo-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
+</p>
 
-BearPond gives research and engineering teams lakehouse semantics — atomic multi-file commits, content-addressed storage, tamper-evident commit chains, verified local mirrors, OIDC/RBAC access control, and AI-ready MCP inspection — from a single Python server process, with no Spark, JVM metastore, or S3 gateway.
+<p align="center">
+  BearPond gives research and engineering teams lakehouse semantics — atomic multi-file commits,
+  content-addressed storage, tamper-evident commit chains, verified local mirrors, OIDC/RBAC access control,
+  and AI-ready MCP inspection — from a single Python server process, with no Spark, JVM metastore, or S3 gateway.
+</p>
 
-<details>
-  <summary><strong>View more screenshots</strong></summary>
+<p align="center">
+  <a href="#about-bearpond"><strong>About BearPond</strong></a>
+  ·
+  <a href="#who-bearpond-is-for"><strong>Who BearPond is for</strong></a>
+  ·
+  <a href="#why-bearpond"><strong>Why BearPond</strong></a>
+  ·
+  <a href="#concepts"><strong>Concepts</strong></a>
+  ·
+  <a href="#features"><strong>Features</strong></a>
+  ·
+  <a href="#view-more-screenshots"><strong>View more screenshots</strong></a>
+  ·
+  <a href="#ai-and-mcp-integration"><strong>AI and MCP integration</strong></a>
+  ·
+  <a href="#quick-start"><strong>Quick Start</strong></a>
+  ·
+  <a href="#configuration"><strong>Configuration</strong></a>
+  ·
+  <a href="#repository-structure"><strong>Repository Structure</strong></a>
+  ·
+  <a href="#technology-stack"><strong>Technology Stack</strong></a>
+  ·
+  <a href="#local-development"><strong>Local Development</strong></a>
+  ·
+  <a href="#building-docker-images"><strong>Building Docker Images</strong></a>
+  ·
+  <a href="#versioning"><strong>Versioning</strong></a>
+  ·
+  <a href="#project-status"><strong>Project Status</strong></a>
+  ·
+  <a href="#roadmap"><strong>Roadmap</strong></a>
+  ·
+  <a href="#contributing"><strong>Contributing</strong></a>
+  ·
+  <a href="#licensing"><strong>Licensing</strong></a>
+  ·
+  <a href="#security"><strong>Security</strong></a>
+  ·
+  <a href="#links"><strong>Links</strong></a>
+</p>
 
-  <br>
-
-  <p><strong>Repositories dashboard &amp; administrative creation</strong></p>
-  <img src="./docs/images/repositories-dashboard.png" alt="BearPond — Repositories dashboard and repository creation" width="100%">
-
-  <br><br>
-
-  <p><strong>Role-based access rules, OIDC SSO &amp; group mappings</strong></p>
-  <img src="./docs/images/access-control.png" alt="BearPond — Role rules, OIDC providers, and group mappings" width="100%">
-
-</details>
-
-<br>
-
-[**Quick Start**](#quick-start) · [**Why BearPond**](#why-bearpond) · [**Features**](#features) · [**AI & MCP**](#ai-and-mcp-integration) · [**Architecture**](#repository-structure) · [**Docker**](#building-docker-images)
-
-<p>
+<p align="center">
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
   </a>
@@ -134,7 +163,7 @@ Three rules keep concurrent writers honest:
 ### Server-rendered Web UI
 
 * Built into the same FastAPI process with dark and light themes and zero JavaScript build step
-* Administrator creation and confirmation-guarded deletion of repositories from `/repositories` and `/repositories/<name>`
+* Administrator repository creation (`/repositories/new`) and repository settings with modal confirmation-guarded deletion (`/repositories/<name>/settings`)
 * S3-style prefix/directory browsing, file sizes, SHA-256 digests, and direct file downloads
 * Paginated commit history and per-commit change inspection (`+added -removed ~updated`)
 
@@ -145,6 +174,15 @@ Three rules keep concurrent writers honest:
 * OpenID Connect (OIDC) SSO with PKCE, `RS256` / `ES256` / `EdDSA` / `HS256` ID-token verification, dry-run login & claim inspector, and inline OIDC group → BearPond role mapping
 * Role-based access rules (`view`, `read`, `write`, `admin`) scoped globally or to individual repositories
 * Personal and non-interactive service-account `bp_...` API keys with optional expiration and read-only enforcement
+
+## View more screenshots
+
+See the [full Web UI screenshot gallery](docs/screenshots.md) for additional views:
+
+* [Repository browser and commit history](docs/screenshots.md#repository-browser) — Hive partition navigation, file SHA-256 digests, downloads, and recent commits
+* [Repositories dashboard](docs/screenshots.md#repositories-dashboard) — repository totals, live search, server skill download, and new-repository navigation
+* [Repository settings and danger zone](docs/screenshots.md#repository-settings) — CLI clone command, role access summary, and modal confirmation-guarded repository deletion
+* [Role-based access rules and OIDC group mappings](docs/screenshots.md#access-control) — global and per-repository role permissions, OIDC providers, and group-to-role mappings
 
 ## AI and MCP integration
 

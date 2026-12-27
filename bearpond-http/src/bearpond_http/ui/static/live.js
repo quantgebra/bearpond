@@ -61,3 +61,46 @@ document.addEventListener("click", (event) => {
         }
     }
 });
+
+// confirmation modal dialogs (such as repository deletion) with typed-name gating
+for (const opener of document.querySelectorAll("[data-dialog-open]")) {
+    opener.addEventListener("click", () => {
+        const dialog = document.getElementById(opener.dataset.dialogOpen);
+        if (dialog && typeof dialog.showModal === "function") {
+            dialog.showModal();
+            const confirmInput = dialog.querySelector("[data-confirm-input]");
+            if (confirmInput) {
+                confirmInput.focus();
+            }
+        }
+    });
+}
+
+for (const closer of document.querySelectorAll("[data-dialog-close]")) {
+    closer.addEventListener("click", () => {
+        const dialog = closer.closest("dialog");
+        if (dialog) {
+            dialog.close();
+        }
+    });
+}
+
+for (const dialog of document.querySelectorAll("dialog.modal")) {
+    dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) {
+            dialog.close();
+        }
+    });
+}
+
+for (const input of document.querySelectorAll("[data-confirm-input]")) {
+    const expected = input.dataset.confirmInput;
+    const submitButton = input.form ? input.form.querySelector("[data-confirm-submit]") : null;
+    if (submitButton) {
+        const syncDisabled = () => {
+            submitButton.disabled = input.value.trim() !== expected;
+        };
+        syncDisabled();
+        input.addEventListener("input", syncDisabled);
+    }
+}

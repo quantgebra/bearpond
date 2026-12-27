@@ -23,6 +23,7 @@ class Server:
     # CLASS
     # ==================================================================================================================
     _REPO_NAME: re.Pattern[str] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    _RESERVED_REPO_NAMES: frozenset[str] = frozenset({"new"})
 
     # ==================================================================================================================
     # INSTANCE
@@ -62,8 +63,8 @@ class Server:
 
     # ------------------------------------------------------------------------------------------------------------------
     def create_repository(self, session: orm.Session, name: str) -> repository.Repository:
-        # ensure the name matches our rules
-        if not self._REPO_NAME.match(name):
+        # ensure the name matches our rules and does not collide with reserved UI paths
+        if not self._REPO_NAME.match(name) or name.lower() in self._RESERVED_REPO_NAMES:
             raise repository.InvalidRepositoryNameError(f"invalid repository name: {name}")
 
         # error on name collisions

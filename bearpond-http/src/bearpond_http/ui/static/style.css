@@ -483,6 +483,33 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
 details.more summary { cursor: pointer; color: var(--muted); margin-bottom: 14px; }
 details.more summary:hover { color: var(--text); }
 
+/* danger panels and confirmation modals */
+
+.button:disabled { opacity: 0.45; cursor: not-allowed; }
+.button.danger-solid { background: var(--red); border-color: var(--red); color: #ffffff; font-weight: 600; }
+.button.danger-solid:hover:not(:disabled) { opacity: 0.9; background: var(--red); color: #ffffff; }
+
+.danger-panel { border-color: rgba(242, 109, 109, 0.35); }
+.danger-panel h2 { color: var(--red); }
+.danger-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.danger-row p { margin: 4px 0 0; }
+
+dialog.modal {
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text);
+    max-width: 480px;
+    width: calc(100% - 32px);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); }
+.modal-box { padding: 20px 22px 22px; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.modal-header h2 { font-size: 16px; }
+.modal-actions { justify-content: flex-end; }
+
 @media (max-width: 860px) {
     .app { display: block; }
     .sidebar { display: none; position: fixed; z-index: 10; box-shadow: 0 0 40px rgba(0, 0, 0, 0.5); }

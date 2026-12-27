@@ -5,9 +5,11 @@
         <h1>{{ page.name }}</h1>
         <p class="page-meta">Version #{{ page.seq }}<span class="meta-separator">|</span>{{ page.file_count }} files<span class="meta-separator">|</span>{{ page.size_text }}</p>
     </div>
-    <a class="button" href="{{ page.commits_href }}">{% include "icons/commit.svg" %}History</a>
+    <div class="row-buttons">
+        <a class="button" href="{{ page.commits_href }}">{% include "icons/commit.svg" %}History</a>
+        {% if page.is_administrator %}<a class="button" href="{{ page.settings_href }}">{% include "icons/settings.svg" %}Settings</a>{% endif %}
+    </div>
 </div>
-{% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
 <div class="stats">
     <div class="stat stat-lead"><span class="stat-label">Version</span><span class="stat-value">#{{ page.seq }}</span></div>
     <div class="stat"><span class="stat-label"><i class="dot dot-green"></i>Files</span><span class="stat-value">{{ page.file_count }}</span></div>
@@ -60,18 +62,4 @@
         </tbody>
     </table>
 </div>
-{% if page.is_administrator %}
-<details class="more"{% if page.error_message %} open{% endif %}>
-    <summary>Delete this repository</summary>
-    <section class="panel narrow-panel" id="delete-repository">
-        <h2>Delete {{ page.name }}</h2>
-        <p class="muted">Deleting a repository removes its commit history, file index, open transactions and repository-specific access rules. Type <code>{{ page.name }}</code> to confirm.</p>
-        <form method="post" action="{{ page.delete_action_path }}" class="form-grid">
-            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-            <label class="field"><span>Confirm repository name</span><input name="confirm_name" required placeholder="{{ page.name }}" autocomplete="off"></label>
-            <div><button class="button danger">Delete repository</button></div>
-        </form>
-    </section>
-</details>
-{% endif %}
 {% endblock %}

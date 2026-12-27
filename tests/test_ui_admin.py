@@ -763,12 +763,14 @@ def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_grou
 def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     admin: httpx.Client, enforced_url: str
 ) -> None:
-    # non-administrators neither see the create/delete forms nor are allowed to post to them
+    # non-administrators neither see the New repository / Settings buttons nor are allowed to visit or submit them
     writer_link: str = invite(admin, "wendy", ["writers"])
     with httpx.Client(base_url=enforced_url, timeout=30.0) as writer:
         accept_invite(writer, writer_link)
         writer_repos_page: httpx.Response = writer.get("/repositories")
         writer_alpha_page: httpx.Response = writer.get("/repositories/alpha")
+        writer_new_page: httpx.Response = writer.get("/repositories/new")
+        writer_settings_page: httpx.Response = writer.get("/repositories/alpha/settings")
         writer_create_attempt: httpx.Response = post_form(
             writer, "/repositories", "/repositories", {"repo_name": "sneaky"}
         )
@@ -776,21 +778,30 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
             writer, "/repositories/alpha", "/repositories/alpha/delete", {"confirm_name": "alpha"}
         )
 
-    assert "Create a repository" not in writer_repos_page.text
-    assert "Delete this repository" not in writer_alpha_page.text
+    assert 'href="/repositories/new"' not in writer_repos_page.text
+    assert 'href="/repositories/alpha/settings"' not in writer_alpha_page.text
+    assert writer_new_page.status_code == 403
+    assert writer_settings_page.status_code == 403
     assert writer_create_attempt.status_code == 403
     assert writer_delete_attempt.status_code == 403
 
-    # administrator create validates empty, malformed and colliding names before creating a repository
+    # /repositories links to /repositories/new, which validates empty, reserved, malformed and duplicate names
     admin_repos_page: httpx.Response = admin.get("/repositories")
-    empty_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "   "})
-    invalid_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "bad/name"})
-    duplicate_create: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "alpha"})
-    created: httpx.Response = post_form(admin, "/repositories", "/repositories", {"repo_name": "equities-daily"})
+    new_repo_page: httpx.Response = admin.get("/repositories/new")
+    empty_create: httpx.Response = post_form(admin, "/repositories/new", "/repositories", {"repo_name": "   "})
+    reserved_create: httpx.Response = post_form(admin, "/repositories/new", "/repositories", {"repo_name": "new"})
+    invalid_create: httpx.Response = post_form(admin, "/repositories/new", "/repositories", {"repo_name": "bad/name"})
+    duplicate_create: httpx.Response = post_form(admin, "/repositories/new", "/repositories", {"repo_name": "alpha"})
+    created: httpx.Response = post_form(admin, "/repositories/new", "/repositories", {"repo_name": "equities-daily"})
 
-    assert "Create a repository" in admin_repos_page.text
+    assert 'href="/repositories/new"' in admin_repos_page.text
+    assert "Create a new repository" not in admin_repos_page.text
+    assert new_repo_page.status_code == 200
+    assert "Create a new repository" in new_repo_page.text
     assert empty_create.status_code == 400
     assert "Enter a repository name." in empty_create.text
+    assert reserved_create.status_code == 400
+    assert '"new" is reserved and cannot be used as a repository name.' in html.unescape(reserved_create.text)
     assert invalid_create.status_code == 400
     assert "is not a valid repository name." in invalid_create.text
     assert 'value="bad/name"' in invalid_create.text
@@ -799,22 +810,25 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     assert created.status_code == 303
     assert created.headers["location"] == "/repositories/equities-daily"
 
-    # attach a repository-scoped rule, confirm wrong confirmation name is refused, then delete cleanly
+    # /repositories/<name> links to /repositories/<name>/settings, where the confirmation dialog gates deletion
     added_rule: httpx.Response = post_form(
         admin,
         "/admin/access",
         "/admin/access/rules",
         {"group_name": "viewers", "permission_name": "read", "repo_name": "equities-daily"},
     )
+    repo_page: httpx.Response = admin.get("/repositories/equities-daily")
+    settings_page: httpx.Response = admin.get("/repositories/equities-daily/settings")
+    missing_settings_page: httpx.Response = admin.get("/repositories/no-such-repo/settings")
     wrong_confirm: httpx.Response = post_form(
         admin,
-        "/repositories/equities-daily",
+        "/repositories/equities-daily/settings",
         "/repositories/equities-daily/delete",
         {"confirm_name": "wrong-name"},
     )
     deleted: httpx.Response = post_form(
         admin,
-        "/repositories/equities-daily",
+        "/repositories/equities-daily/settings",
         "/repositories/equities-daily/delete",
         {"confirm_name": "equities-daily"},
     )
@@ -823,9 +837,16 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     access_after_delete: httpx.Response = admin.get("/admin/access")
 
     assert added_rule.status_code == 303
+    assert 'href="/repositories/equities-daily/settings"' in repo_page.text
+    assert "Delete this repository" not in repo_page.text
+    assert settings_page.status_code == 200
+    assert "equities-daily settings" in settings_page.text
+    assert "bearpond clone " in settings_page.text
+    assert 'data-dialog-open="delete-repo-dialog"' in settings_page.text
+    assert missing_settings_page.status_code == 404
     assert wrong_confirm.status_code == 400
     assert 'Type "equities-daily" to confirm deleting this repository.' in html.unescape(wrong_confirm.text)
-    assert "<details class=\"more\" open>" in wrong_confirm.text
+    assert '<dialog class="modal" id="delete-repo-dialog" aria-labelledby="delete-repo-title" open>' in wrong_confirm.text
     assert deleted.status_code == 303
     assert deleted.headers["location"] == "/repositories"
     assert ">equities-daily</a>" not in repos_after_delete.text
