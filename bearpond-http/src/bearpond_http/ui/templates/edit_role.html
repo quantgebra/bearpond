@@ -1,0 +1,25 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Edit role: {{ page.group_name }}</h1>
+        <p class="page-meta">{{ page.member_count }} user{% if page.member_count != 1 %}s{% endif %}<span class="meta-separator">|</span>{{ page.rule_count }} permission rule{% if page.rule_count != 1 %}s{% endif %}</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="{{ page.action_path }}" class="stack" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>Description</span>
+            <input name="description" value="{{ page.description }}" autofocus placeholder="what the role is for">
+            <small>Shown on the Roles inventory and when assigning roles to users.</small>
+        </label>
+        <div class="row-actions">
+            <button class="button primary">Save changes</button>
+            <a class="button" href="/admin/roles">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

@@ -15,5 +15,5 @@
     </td>
 </tr>
 {% else %}
-<tr><td colspan="{{ column_count }}" class="empty">{{ empty_text }}</td></tr>
+<tr><td colspan="{{ column_count }}" class="empty">{{ empty_text }}{% if create_href %} <a class="text-link" href="{{ create_href }}">{{ create_label }}</a>.{% endif %}</td></tr>
 {% endfor %}

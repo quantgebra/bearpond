@@ -26,7 +26,7 @@ View aggregate file counts and storage across all readable repositories, filter 
 Rename a repository while preserving its commit history and scoped role rules, copy the repository's `bearpond clone` command, inspect global and repository-scoped role permissions, and delete a repository through a GitHub-style modal confirmation dialog requiring the repository name.
 
 <p>
-  <img src="./images/repository-settings-panel.png" alt="BearPond — Repository settings, rename, role access, and danger zone" width="100%">
+  <img src="./images/repository-settings-view.png" alt="BearPond — Repository settings, rename, role access, and danger zone" width="100%">
 </p>
 
 <a id="llm-tools"></a>
@@ -44,5 +44,5 @@ Install BearPond's bundled server and client agent skills, copy ready-made Strea
 Manage built-in and custom roles, configure global and per-repository `Read`, `Write`, and `Administer` permission rules, and map OpenID Connect provider groups directly to BearPond roles.
 
 <p>
-  <img src="./images/roles-and-permissions.png" alt="BearPond — Roles, permission rules, and OIDC group mappings" width="100%">
+  <img src="./images/roles-inventory.png" alt="BearPond — Roles, permission rules, and OIDC group mappings" width="100%">
 </p>

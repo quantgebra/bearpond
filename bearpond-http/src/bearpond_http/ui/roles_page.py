@@ -1,9 +1,10 @@
 from collections.abc import Callable
+from urllib.parse import quote
 
 from barnowl_auth.core import auth_error
 from barnowl_auth.oidc import oidc_provider_record
 from barnowl_rbac import role_service
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from starlette.status import HTTP_303_SEE_OTHER
@@ -20,8 +21,11 @@ from . import page_renderer
 from . import page_resource
 
 ROLES_PATH: str = "/admin/roles"
+NEW_ROLE_PATH: str = "/admin/roles/new"
+NEW_RULE_PATH: str = "/admin/roles/rules/new"
+NEW_MAPPING_PATH: str = "/admin/roles/mappings/new"
 _LEGACY_GROUPS_PATH: str = "/admin/groups"
-_RESERVED_ROLE_NAMES: set[str] = {"rules", "map", "unmap"}
+_RESERVED_ROLE_NAMES: set[str] = {"new", "rules", "mappings", "map", "unmap"}
 
 
 # ======================================================================================================================
@@ -54,6 +58,8 @@ class RoleRow(BaseModel):
     member_count: int
     rule_count: int
     mapped_from: list[MappingRow]
+    edit_href: str
+    delete_action_path: str
     is_removable: bool
 
 
@@ -89,6 +95,22 @@ class PermissionOption(BaseModel):
     label: str
     description: str
     is_per_repository: bool
+    is_selected: bool = False
+
+
+# ======================================================================================================================
+class SelectChoice(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    value: str
+    label: str
+    is_selected: bool
 
 
 # ======================================================================================================================
@@ -105,6 +127,7 @@ class ProviderGroupRow(BaseModel):
     provider_group_name: str
     seen_at: str
     mapped_to_text: str
+    map_href: str
 
 
 # ======================================================================================================================
@@ -120,12 +143,80 @@ class RolesModel(BaseModel):
     rows: list[RoleRow]
     rule_rows: list[RuleRow]
     dangling_texts: list[str]
-    permission_options: list[PermissionOption]
-    repo_names: list[str]
     provider_group_rows: list[ProviderGroupRow]
     unmapped_provider_group_count: int
-    provider_names: list[str]
-    group_names: list[str]
+    has_providers: bool
+    csrf_token: str
+    error_message: str | None
+
+
+# ======================================================================================================================
+class NewRoleModel(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    group_name: str
+    description: str
+    csrf_token: str
+    error_message: str | None
+
+
+# ======================================================================================================================
+class EditRoleModel(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    group_name: str
+    description: str
+    member_count: int
+    rule_count: int
+    action_path: str
+    csrf_token: str
+    error_message: str | None
+
+
+# ======================================================================================================================
+class NewRuleModel(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    role_choices: list[SelectChoice]
+    permission_options: list[PermissionOption]
+    repo_choices: list[SelectChoice]
+    csrf_token: str
+    error_message: str | None
+
+
+# ======================================================================================================================
+class NewMappingModel(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    has_providers: bool
+    provider_choices: list[SelectChoice]
+    provider_group_name: str
+    seen_group_names: list[str]
+    role_choices: list[SelectChoice]
     csrf_token: str
     error_message: str | None
 
@@ -137,6 +228,17 @@ class RolesPage(page_resource.PageResource):
     # CLASS
     # ==================================================================================================================
 
+    # ------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def make_select_choices(values: list[str], selected_value: str) -> list[SelectChoice]:
+        choices: list[SelectChoice] = []
+        for each_value in values:
+            choice: SelectChoice = SelectChoice(
+                value=each_value, label=each_value, is_selected=each_value == selected_value
+            )
+            choices.append(choice)
+        return choices
+
     # ==================================================================================================================
     # INSTANCE
     # ==================================================================================================================
@@ -145,13 +247,19 @@ class RolesPage(page_resource.PageResource):
     def add_routes(self, router: APIRouter) -> None:
         router.add_api_route(ROLES_PATH, self.show_roles, methods=["GET"], response_class=HTMLResponse)
         router.add_api_route(_LEGACY_GROUPS_PATH, self.redirect_legacy_groups, methods=["GET"])
+        router.add_api_route(NEW_ROLE_PATH, self.show_new_role, methods=["GET"], response_class=HTMLResponse)
         router.add_api_route(ROLES_PATH, self.create_role, methods=["POST"], response_class=HTMLResponse)
+        router.add_api_route(NEW_RULE_PATH, self.show_new_rule, methods=["GET"], response_class=HTMLResponse)
         router.add_api_route(f"{ROLES_PATH}/rules", self.add_grant, methods=["POST"], response_class=HTMLResponse)
         router.add_api_route(
             f"{ROLES_PATH}/rules/delete", self.remove_grant, methods=["POST"], response_class=HTMLResponse
         )
+        router.add_api_route(NEW_MAPPING_PATH, self.show_new_mapping, methods=["GET"], response_class=HTMLResponse)
         router.add_api_route(f"{ROLES_PATH}/map", self.add_mapping, methods=["POST"], response_class=HTMLResponse)
         router.add_api_route(f"{ROLES_PATH}/unmap", self.remove_mapping, methods=["POST"], response_class=HTMLResponse)
+        router.add_api_route(
+            f"{ROLES_PATH}/{{group_name}}/edit", self.show_edit_role, methods=["GET"], response_class=HTMLResponse
+        )
         router.add_api_route(
             f"{ROLES_PATH}/{{group_name}}/describe", self.describe_role, methods=["POST"], response_class=HTMLResponse
         )
@@ -164,11 +272,18 @@ class RolesPage(page_resource.PageResource):
         self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        return self._send_roles(request, services, found, None, 200)
+        return self._send_roles(services, found, None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
     def redirect_legacy_groups(self) -> Response:
         return RedirectResponse(ROLES_PATH, status_code=HTTP_303_SEE_OTHER)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def show_new_role(
+        self, request: Request, services: auth_services.AuthServices = Depends(dependencies.get_auth_services)
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        return self._send_new_role_form(services, found, "", "", None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
     def create_role(
@@ -181,8 +296,8 @@ class RolesPage(page_resource.PageResource):
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         cleaned_name: str = group_name.strip()
-
-        def create() -> None:
+        response: Response
+        try:
             if cleaned_name.lower() in _RESERVED_ROLE_NAMES:
                 raise auth_error.AuthError(
                     "invalid_request", f'"{cleaned_name}" is reserved and cannot be used as a role name.'
@@ -191,38 +306,24 @@ class RolesPage(page_resource.PageResource):
                 role_name=cleaned_name, description=description
             )
             services.roles.create_role(services.session, role_input)
-
-        return self._run_then_show_roles(request, services, found, create)
-
-    # ------------------------------------------------------------------------------------------------------------------
-    def describe_role(
-        self,
-        request: Request,
-        group_name: str,
-        csrf_token: str = Form("", alias="_csrf"),
-        description: str = Form(""),
-        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
-    ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        return self._run_then_show_roles(
-            request,
-            services,
-            found,
-            lambda: services.roles.change_description(services.session, group_name, description),
-        )
+            response = RedirectResponse(ROLES_PATH, status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            response = self._send_new_role_form(
+                services, found, cleaned_name, description, error.message, page_resource.get_status_code(error)
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
-    def delete_role(
+    def show_new_rule(
         self,
         request: Request,
-        group_name: str,
-        csrf_token: str = Form("", alias="_csrf"),
+        role: str = Query(""),
+        repo: str = Query(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        return self._run_then_show_roles(
-            request, services, found, lambda: services.roles.remove_role(services.session, group_name)
-        )
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        return self._send_new_rule_form(request, services, found, role.strip(), "", repo.strip(), None, 200)
 
     # ------------------------------------------------------------------------------------------------------------------
     def add_grant(
@@ -234,7 +335,6 @@ class RolesPage(page_resource.PageResource):
         repo_name: str = Form(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # grant a role a global or single-repository permission, creating or extending the role's GrantRule
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
         new_grant: grant.Grant = grant.Grant(permission=permission_name)
         if repo_name:
@@ -242,7 +342,8 @@ class RolesPage(page_resource.PageResource):
                 permission=permission_name, subject=repo_name, subject_kind=server_auth.SUBJECT_KIND_REPOSITORY
             )
 
-        def add() -> None:
+        response: Response
+        try:
             rules: list[grant_rule.GrantRule] = []
             is_added: bool = False
             for rule in services.config.rules:
@@ -257,8 +358,20 @@ class RolesPage(page_resource.PageResource):
             if not is_added:
                 rules.append(grant_rule.GrantRule(role_name=group_name, grants=[new_grant]))
             services.settings.replace_rules(services.session, rules)
-
-        return self._run_then_show_roles(request, services, found, add)
+            response = RedirectResponse(f"{ROLES_PATH}#permission-rules", status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            response = self._send_new_rule_form(
+                request,
+                services,
+                found,
+                group_name,
+                permission_name,
+                repo_name,
+                error.message,
+                page_resource.get_status_code(error),
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def remove_grant(
@@ -269,7 +382,6 @@ class RolesPage(page_resource.PageResource):
         grant_index: int = Form(-1),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        # remove one grant from a role, refusing any removal that would leave nobody able to administer
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
 
         def remove() -> None:
@@ -283,7 +395,21 @@ class RolesPage(page_resource.PageResource):
                     rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
             services.settings.replace_rules(services.session, rules)
 
-        return self._run_then_show_roles(request, services, found, remove)
+        return self._run_then_show_roles(services, found, remove)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def show_new_mapping(
+        self,
+        request: Request,
+        provider: str = Query(""),
+        group: str = Query(""),
+        role: str = Query(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        return self._send_new_mapping_form(
+            services, found, provider.strip(), group.strip(), role.strip(), None, 200
+        )
 
     # ------------------------------------------------------------------------------------------------------------------
     def add_mapping(
@@ -296,12 +422,26 @@ class RolesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
         found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
-        mapping: role_service.MappingInput = role_service.MappingInput(
-            provider_name=provider_name, provider_group_name=provider_group_name.strip(), role_name=group_name
-        )
-        return self._run_then_show_roles(
-            request, services, found, lambda: services.roles.add_mapping(services.session, mapping)
-        )
+        cleaned_group: str = provider_group_name.strip()
+        response: Response
+        try:
+            mapping: role_service.MappingInput = role_service.MappingInput(
+                provider_name=provider_name, provider_group_name=cleaned_group, role_name=group_name
+            )
+            services.roles.add_mapping(services.session, mapping)
+            response = RedirectResponse(ROLES_PATH, status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            response = self._send_new_mapping_form(
+                services,
+                found,
+                provider_name,
+                cleaned_group,
+                group_name,
+                error.message,
+                page_resource.get_status_code(error),
+            )
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def remove_mapping(
@@ -318,13 +458,63 @@ class RolesPage(page_resource.PageResource):
             provider_name=provider_name, provider_group_name=provider_group_name, role_name=group_name
         )
         return self._run_then_show_roles(
-            request, services, found, lambda: services.roles.remove_mapping(services.session, mapping)
+            services, found, lambda: services.roles.remove_mapping(services.session, mapping)
+        )
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def show_edit_role(
+        self,
+        request: Request,
+        group_name: str,
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        role_view: role_service.RoleView = self._require_role_view(services, group_name)
+        return self._send_edit_role_form(services, found, role_view, role_view.description, None, 200)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def describe_role(
+        self,
+        request: Request,
+        group_name: str,
+        csrf_token: str = Form("", alias="_csrf"),
+        description: str = Form(""),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        role_view: role_service.RoleView = self._require_role_view(services, group_name)
+        response: Response
+        try:
+            services.roles.change_description(services.session, group_name, description)
+            response = RedirectResponse(ROLES_PATH, status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            response = self._send_edit_role_form(
+                services,
+                found,
+                role_view,
+                description,
+                error.message,
+                page_resource.get_status_code(error),
+            )
+        return response
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def delete_role(
+        self,
+        request: Request,
+        group_name: str,
+        csrf_token: str = Form("", alias="_csrf"),
+        services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
+    ) -> Response:
+        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        return self._run_then_show_roles(
+            services, found, lambda: services.roles.remove_role(services.session, group_name)
         )
 
     # ------------------------------------------------------------------------------------------------------------------
     def _send_roles(
         self,
-        request: Request,
         services: auth_services.AuthServices,
         found: token_auth_gate.RequestAuth,
         error_message: str | None,
@@ -337,9 +527,8 @@ class RolesPage(page_resource.PageResource):
             services.session
         )
 
-        # build role rows with member counts, rule counts and mapped OIDC group chips
+        # build role rows with member counts, rule counts, mapped OIDC group chips and dedicated edit links
         rows: list[RoleRow] = []
-        role_names: list[str] = []
         for role in roles:
             mapped_from: list[MappingRow] = []
             for mapping in role.mapped_from:
@@ -356,18 +545,20 @@ class RolesPage(page_resource.PageResource):
                 and not role.is_generated
                 and role.role_name != config.administrators_role_name
             )
+            quoted_name: str = quote(role.role_name)
             role_row: RoleRow = RoleRow(
                 group_name=role.role_name,
                 description=role.description,
                 member_count=role.member_count,
                 rule_count=role.rule_count,
                 mapped_from=mapped_from,
+                edit_href=f"{ROLES_PATH}/{quoted_name}/edit",
+                delete_action_path=f"{ROLES_PATH}/{quoted_name}/delete",
                 is_removable=is_removable,
             )
             rows.append(role_row)
-            role_names.append(role.role_name)
 
-        # build permission rule rows and grant-addition options
+        # build permission rule rows and dangling grant alerts
         rule_rows: list[RuleRow] = []
         for rule_index, rule in enumerate(config.rules):
             for grant_index, each_grant in enumerate(rule.grants):
@@ -388,32 +579,25 @@ class RolesPage(page_resource.PageResource):
         for dangling in services.settings.find_dangling_grants():
             dangling_texts.append(f"{dangling.role_name}: {dangling.problem}")
 
-        permission_options: list[PermissionOption] = []
-        for definition in config.catalog.definitions:
-            if definition.name != config.catalog.baseline_name:
-                permission_option: PermissionOption = PermissionOption(
-                    name=definition.name,
-                    label=definition.label,
-                    description=definition.description,
-                    is_per_repository=server_auth.SUBJECT_KIND_REPOSITORY in definition.subject_kinds,
-                )
-                permission_options.append(permission_option)
-
-        # build observed OIDC provider group rows and count any that have not been mapped yet
+        # build observed OIDC provider group rows with pre-filled mapping links
         provider_group_rows: list[ProviderGroupRow] = []
         unmapped_provider_group_count: int = 0
         for provider_group in provider_groups:
             if not provider_group.mapped_to_role_names:
                 unmapped_provider_group_count += 1
+            map_href: str = (
+                f"{NEW_MAPPING_PATH}?provider={quote(provider_group.provider_name)}"
+                f"&group={quote(provider_group.provider_group_name)}"
+            )
             provider_group_row: ProviderGroupRow = ProviderGroupRow(
                 provider_name=provider_group.provider_name,
                 provider_group_name=provider_group.provider_group_name,
                 seen_at=provider_group.last_seen_datetime.isoformat(),
                 mapped_to_text=", ".join(provider_group.mapped_to_role_names),
+                map_href=map_href,
             )
             provider_group_rows.append(provider_group_row)
 
-        provider_names: list[str] = [provider.provider_name for provider in providers]
         head: page_renderer.PageHead = self._make_head(
             services,
             found,
@@ -425,21 +609,90 @@ class RolesPage(page_resource.PageResource):
             rows=rows,
             rule_rows=rule_rows,
             dangling_texts=dangling_texts,
-            permission_options=permission_options,
-            repo_names=dependencies.get_server(request).list_repositories(services.session),
             provider_group_rows=provider_group_rows,
             unmapped_provider_group_count=unmapped_provider_group_count,
-            provider_names=provider_names,
-            group_names=role_names,
+            has_providers=len(providers) > 0,
             csrf_token=head.user.csrf_token if head.user is not None else "",
             error_message=error_message,
         )
         return self._send("roles", head, model, status_code)
 
     # ------------------------------------------------------------------------------------------------------------------
-    def _run_then_show_roles(
+    def _send_new_role_form(
+        self,
+        services: auth_services.AuthServices,
+        found: token_auth_gate.RequestAuth,
+        group_name: str,
+        description: str,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        crumbs: list[page_renderer.Crumb] = [
+            page_renderer.Crumb(label="Admin"),
+            page_renderer.Crumb(label="Roles", href=ROLES_PATH),
+            page_renderer.Crumb(label="Create role"),
+        ]
+        head: page_renderer.PageHead = self._make_head(services, found, "Create role", "admin-roles", crumbs)
+        model: NewRoleModel = NewRoleModel(
+            group_name=group_name,
+            description=description,
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            error_message=error_message,
+        )
+        return self._send("new_role", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _send_new_rule_form(
         self,
         request: Request,
+        services: auth_services.AuthServices,
+        found: token_auth_gate.RequestAuth,
+        selected_role: str,
+        selected_permission: str,
+        selected_repo: str,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        config: auth_config.AuthConfig = services.config
+        role_names: list[str] = [role.role_name for role in services.roles.get_roles(services.session)]
+        role_choices: list[SelectChoice] = RolesPage.make_select_choices(role_names, selected_role)
+
+        permission_options: list[PermissionOption] = []
+        for definition in config.catalog.definitions:
+            if definition.name != config.catalog.baseline_name:
+                permission_option: PermissionOption = PermissionOption(
+                    name=definition.name,
+                    label=definition.label,
+                    description=definition.description,
+                    is_per_repository=server_auth.SUBJECT_KIND_REPOSITORY in definition.subject_kinds,
+                    is_selected=definition.name == selected_permission,
+                )
+                permission_options.append(permission_option)
+
+        repo_choices: list[SelectChoice] = [
+            SelectChoice(value="", label="every repository", is_selected=selected_repo == "")
+        ]
+        for repo_name in dependencies.get_server(request).list_repositories(services.session):
+            repo_choices.append(SelectChoice(value=repo_name, label=repo_name, is_selected=repo_name == selected_repo))
+
+        crumbs: list[page_renderer.Crumb] = [
+            page_renderer.Crumb(label="Admin"),
+            page_renderer.Crumb(label="Roles", href=ROLES_PATH),
+            page_renderer.Crumb(label="Add permission rule"),
+        ]
+        head: page_renderer.PageHead = self._make_head(services, found, "Add permission rule", "admin-roles", crumbs)
+        model: NewRuleModel = NewRuleModel(
+            role_choices=role_choices,
+            permission_options=permission_options,
+            repo_choices=repo_choices,
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            error_message=error_message,
+        )
+        return self._send("new_permission_rule", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _run_then_show_roles(
+        self,
         services: auth_services.AuthServices,
         found: token_auth_gate.RequestAuth,
         action: Callable[[], None],
@@ -451,6 +704,82 @@ class RolesPage(page_resource.PageResource):
         except auth_error.AuthError as error:
             services.session.rollback()
             response = self._send_roles(
-                request, services, found, error.message, page_resource.get_status_code(error)
+                services, found, error.message, page_resource.get_status_code(error)
             )
         return response
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _send_new_mapping_form(
+        self,
+        services: auth_services.AuthServices,
+        found: token_auth_gate.RequestAuth,
+        selected_provider: str,
+        provider_group_name: str,
+        selected_role: str,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        providers: list[oidc_provider_record.OidcProviderRecord] = oidc_provider_record.OidcProviderRecord.get_all(
+            services.session
+        )
+        provider_names: list[str] = [provider.provider_name for provider in providers]
+        role_names: list[str] = [role.role_name for role in services.roles.get_roles(services.session)]
+        seen_names_set: set[str] = set()
+        for observed in services.roles.get_provider_groups(services.session):
+            seen_names_set.add(observed.provider_group_name)
+
+        crumbs: list[page_renderer.Crumb] = [
+            page_renderer.Crumb(label="Admin"),
+            page_renderer.Crumb(label="Roles", href=ROLES_PATH),
+            page_renderer.Crumb(label="Map OIDC group"),
+        ]
+        head: page_renderer.PageHead = self._make_head(services, found, "Map OIDC group", "admin-roles", crumbs)
+        model: NewMappingModel = NewMappingModel(
+            has_providers=len(provider_names) > 0,
+            provider_choices=RolesPage.make_select_choices(provider_names, selected_provider),
+            provider_group_name=provider_group_name,
+            seen_group_names=sorted(seen_names_set),
+            role_choices=RolesPage.make_select_choices(role_names, selected_role),
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            error_message=error_message,
+        )
+        return self._send("new_role_mapping", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _require_role_view(self, services: auth_services.AuthServices, group_name: str) -> role_service.RoleView:
+        found_role: role_service.RoleView | None = None
+        for role in services.roles.get_roles(services.session):
+            if role.role_name == group_name:
+                found_role = role
+        if found_role is None:
+            raise page_resource.PageRefusedError(404, f"There is no role named {group_name}.")
+        return found_role
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _send_edit_role_form(
+        self,
+        services: auth_services.AuthServices,
+        found: token_auth_gate.RequestAuth,
+        role_view: role_service.RoleView,
+        description: str,
+        error_message: str | None,
+        status_code: int,
+    ) -> HTMLResponse:
+        crumbs: list[page_renderer.Crumb] = [
+            page_renderer.Crumb(label="Admin"),
+            page_renderer.Crumb(label="Roles", href=ROLES_PATH),
+            page_renderer.Crumb(label=f"Edit {role_view.role_name}"),
+        ]
+        head: page_renderer.PageHead = self._make_head(
+            services, found, f"Edit role: {role_view.role_name}", "admin-roles", crumbs
+        )
+        model: EditRoleModel = EditRoleModel(
+            group_name=role_view.role_name,
+            description=description,
+            member_count=role_view.member_count,
+            rule_count=role_view.rule_count,
+            action_path=f"{ROLES_PATH}/{quote(role_view.role_name)}/describe",
+            csrf_token=head.user.csrf_token if head.user is not None else "",
+            error_message=error_message,
+        )
+        return self._send("edit_role", head, model, status_code)

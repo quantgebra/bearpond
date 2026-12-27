@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Create API key</h1>
+        <p class="page-meta">Generate a bearer token for the <code>bearpond</code> CLI, automated pipelines or read-only MCP agents</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+{% if page.notice_message %}<p class="alert alert-notice narrow-panel" role="status">{{ page.notice_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="/account/keys" class="stack" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>Key name</span>
+            <input name="key_name" value="{{ page.key_name }}" required autofocus maxlength="64" placeholder="ci-main">
+            <small>A descriptive label such as <code>laptop</code>, <code>nightly-etl</code> or <code>claude-mcp</code>.</small>
+        </label>
+        <label class="field">
+            <span>Expiration in days (optional)</span>
+            <input name="expires_in_days" value="{{ page.expires_in_days_text }}" type="number" min="1" max="3650" placeholder="never">
+            <small>Leave blank for a key that stays valid until revoked.</small>
+        </label>
+        {% if page.is_administrator %}
+        <label class="field">
+            <span>Acts as</span>
+            <select name="user_id">
+                {% for option in page.owner_options %}
+                <option value="{{ option.user_id }}"{% if option.is_selected %} selected{% endif %}>{{ option.label }}</option>
+                {% endfor %}
+            </select>
+            <small>Need a dedicated non-interactive identity for CI? <a class="text-link" href="/account/keys/service-accounts/new">Create a service account</a> first.</small>
+        </label>
+        {% endif %}
+        <label class="check">
+            <input type="checkbox" name="is_read_only"{% if page.is_read_only %} checked{% endif %}>
+            <span>Cap this key to read-only access (recommended for MCP agents and reporting scripts)</span>
+        </label>
+        <p class="muted">The raw <code>bp_…</code> secret is displayed once immediately after creation; BearPond stores only its SHA-256 hash.</p>
+        <div class="row-actions">
+            <button class="button primary">Create API key</button>
+            <a class="button" href="/account/keys">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

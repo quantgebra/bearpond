@@ -100,12 +100,12 @@ def find_link_url(html: str) -> str:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def find_user_id(html: str, username: str) -> str:
-    # the id in the address of the forms of a user's row
+    # the id in the address of a user's dedicated role-editing link
     rows: list[str] = html.split("<tr>")
     user_id: str = ""
     for row in rows:
         if f"<code>{username}</code>" in row:
-            match: re.Match[str] | None = re.search(r'action="/admin/users/([^/"]+)/groups"', row)
+            match: re.Match[str] | None = re.search(r'href="/admin/users/([^/"]+)/roles"', row)
             assert match is not None
             user_id = match.group(1)
     assert user_id
@@ -125,9 +125,9 @@ def post_form(
 
 # ----------------------------------------------------------------------------------------------------------------------
 def invite(browser: httpx.Client, username: str, group_names: list[str]) -> str:
-    # an administrator invites someone on the users page; the url of the link that the page shows is returned
+    # an administrator invites someone on the dedicated invite page; the one-time link url shown on /admin/users is returned
     response: httpx.Response = post_form(
-        browser, "/admin/users", "/admin/users/invite", {"username": username, "groups": group_names}
+        browser, "/admin/users/invite", "/admin/users/invite", {"username": username, "groups": group_names}
     )
     assert response.status_code == 200
     return find_link_url(response.text)
@@ -197,15 +197,21 @@ def test_03_an_administrator_changes_the_groups_of_a_user(admin: httpx.Client, e
         accept_invite(person, link_url)
         before: httpx.Response = person.get("/repositories")
 
-        user_id: str = find_user_id(admin.get("/admin/users").text, "viv")
+        users_inventory: httpx.Response = admin.get("/admin/users")
+        user_id: str = find_user_id(users_inventory.text, "viv")
+        edit_roles_page: httpx.Response = admin.get(f"/admin/users/{user_id}/roles")
         changed: httpx.Response = post_form(
-            admin, "/admin/users", f"/admin/users/{user_id}/groups", {"groups": ["viewers"]}
+            admin, f"/admin/users/{user_id}/roles", f"/admin/users/{user_id}/roles", {"groups": ["viewers"]}
         )
         unknown: httpx.Response = post_form(
-            admin, "/admin/users", f"/admin/users/{user_id}/groups", {"groups": ["nonexistent"]}
+            admin, f"/admin/users/{user_id}/roles", f"/admin/users/{user_id}/roles", {"groups": ["nonexistent"]}
         )
         after: httpx.Response = person.get("/repositories")
 
+    assert 'href="/admin/users/invite"' in users_inventory.text
+    assert 'action="/admin/users/invite"' not in users_inventory.text
+    assert edit_roles_page.status_code == 200
+    assert "Edit roles:" in edit_roles_page.text
     assert before.status_code == 403
     assert changed.status_code == 303
     assert unknown.status_code == 400
@@ -260,21 +266,32 @@ def test_06_a_new_password_link_lets_the_person_choose_another_password(admin: h
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_07_groups_are_added_described_and_removed_when_nothing_depends_on_them(admin: httpx.Client) -> None:
+    roles_inventory: httpx.Response = admin.get("/admin/roles")
+    new_role_page: httpx.Response = admin.get("/admin/roles/new")
     added: httpx.Response = post_form(
-        admin, "/admin/roles", "/admin/roles", {"group_name": "research", "description": "the quants"}
+        admin, "/admin/roles/new", "/admin/roles", {"group_name": "research", "description": "the quants"}
     )
-    duplicate: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles", {"group_name": "research"})
+    duplicate: httpx.Response = post_form(admin, "/admin/roles/new", "/admin/roles", {"group_name": "research"})
+    edit_role_page: httpx.Response = admin.get("/admin/roles/research/edit")
     described: httpx.Response = post_form(
-        admin, "/admin/roles", "/admin/roles/research/describe", {"description": "the quant researchers"}
+        admin, "/admin/roles/research/edit", "/admin/roles/research/describe", {"description": "the quant researchers"}
     )
     listed: httpx.Response = admin.get("/admin/roles")
+    edit_after: httpx.Response = admin.get("/admin/roles/research/edit")
     removed: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles/research/delete", {})
     administrators: httpx.Response = post_form(admin, "/admin/roles", "/admin/roles/administrators/delete", {})
 
+    assert 'href="/admin/roles/new"' in roles_inventory.text
+    assert 'name="group_name"' not in roles_inventory.text
+    assert new_role_page.status_code == 200
     assert added.status_code == 303
     assert duplicate.status_code == 409
+    assert 'value="research"' in duplicate.text
+    assert edit_role_page.status_code == 200
+    assert 'value="the quants"' in edit_role_page.text
     assert described.status_code == 303
-    assert 'value="the quant researchers"' in listed.text
+    assert "<td>the quant researchers</td>" in listed.text
+    assert 'value="the quant researchers"' in edit_after.text
     assert removed.status_code == 303
     assert "the quant researchers" not in admin.get("/admin/roles").text
     assert administrators.status_code == 409
@@ -282,16 +299,17 @@ def test_07_groups_are_added_described_and_removed_when_nothing_depends_on_them(
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_08_a_rule_gives_a_group_one_repository(admin: httpx.Client, enforced_url: str) -> None:
-    post_form(admin, "/admin/roles", "/admin/roles", {"group_name": "research"})
+    post_form(admin, "/admin/roles/new", "/admin/roles", {"group_name": "research"})
+    prefilled_rule_page: httpx.Response = admin.get("/admin/roles/rules/new?repo=alpha")
     added: httpx.Response = post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/rules/new",
         "/admin/roles/rules",
         {"group_name": "research", "permission_name": "read", "repo_name": "alpha"},
     )
     again: httpx.Response = post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/rules/new",
         "/admin/roles/rules",
         {"group_name": "research", "permission_name": "read", "repo_name": "alpha"},
     )
@@ -303,8 +321,10 @@ def test_08_a_rule_gives_a_group_one_repository(admin: httpx.Client, enforced_ur
         alpha_page: httpx.Response = researcher.get("/repositories/alpha")
         beta_page: httpx.Response = researcher.get("/repositories/beta")
 
+    assert '<option value="alpha" selected>alpha</option>' in prefilled_rule_page.text
     assert added.status_code == 303
     assert again.status_code == 400
+    assert "Add permission rule" in again.text
     assert ">alpha</a>" in listing.text
     assert ">beta</a>" not in listing.text
     assert alpha_page.status_code == 200
@@ -569,7 +589,7 @@ def test_13_oidc_claim_inspection_runs_dry_and_personal_api_keys_inherit_mapped_
     assert added_provider.status_code == 303
     mapped_group: httpx.Response = post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/mappings/new",
         "/admin/roles/map",
         {"provider_name": "idp", "provider_group_name": "idp-writers", "group_name": "writers"},
     )
@@ -760,11 +780,15 @@ def test_15_hs256_oidc_login_jwe_error_visibility_on_access_page_and_direct_grou
         jwe_finish: httpx.Response = bob_browser.get(f"/auth/oidc/authentik/callback?{urlparse(jwe_callback).query}")
     auth_with_error: httpx.Response = admin.get("/admin/auth")
 
-    # clearing Encryption Key leaves Authentik's default HS256 + {} JWKS, which logs in and maps on /admin/roles
+    # clearing Encryption Key leaves Authentik's default HS256 + {} JWKS, which logs in and maps via /admin/roles/mappings/new
     idp.id_token_override = None
+    prefilled_mapping: httpx.Response = admin.get(
+        "/admin/roles/mappings/new?provider=authentik&group=authentik+Admins"
+    )
+    assert 'value="authentik Admins"' in prefilled_mapping.text
     mapped_on_roles: httpx.Response = post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/mappings/new",
         "/admin/roles/map",
         {"provider_name": "authentik", "provider_group_name": "authentik Admins", "group_name": "administrators"},
     )
@@ -840,7 +864,7 @@ def test_16_an_administrator_creates_and_deletes_repositories_in_the_web_ui(
     # /repositories/<name> links to /repositories/<name>/settings, where the confirmation dialog gates deletion
     added_rule: httpx.Response = post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/rules/new",
         "/admin/roles/rules",
         {"group_name": "viewers", "permission_name": "read", "repo_name": "equities-daily"},
     )
@@ -894,7 +918,7 @@ def test_17_an_administrator_renames_a_repository_from_its_settings_page(
 
     post_form(
         admin,
-        "/admin/roles",
+        "/admin/roles/rules/new",
         "/admin/roles/rules",
         {"group_name": "viewers", "permission_name": "read", "repo_name": "alpha"},
     )

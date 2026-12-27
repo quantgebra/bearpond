@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Create role</h1>
+        <p class="page-meta">Define a named role for grouping users, service accounts and OIDC provider group claims</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="/admin/roles" class="stack" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>Role name</span>
+            <input name="group_name" value="{{ page.group_name }}" required autofocus pattern="[A-Za-z0-9._:\-]+" maxlength="64" placeholder="equities-desk">
+            <small>Letters, digits, dots, colons, underscores and hyphens.</small>
+        </label>
+        <label class="field">
+            <span>Description (optional)</span>
+            <input name="description" value="{{ page.description }}" placeholder="US equities research desk">
+            <small>Explains who belongs in this role and what repositories it is meant for.</small>
+        </label>
+        <p class="muted">After creating the role, grant it global or repository-scoped access with <strong>Add permission rule</strong> on the Roles page.</p>
+        <div class="row-actions">
+            <button class="button primary">Create role</button>
+            <a class="button" href="/admin/roles">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

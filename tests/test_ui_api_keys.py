@@ -94,9 +94,9 @@ def find_shown_secret(html: str) -> str:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def make_key(browser: httpx.Client, key_name: str, data: dict[str, str | list[str]] | None = None) -> str:
-    # makes a key on the page of keys and returns its secret
+    # makes a key on the dedicated key-creation page and returns its one-time secret
     response: httpx.Response = post_form(
-        browser, "/account/keys", "/account/keys", {"key_name": key_name, **(data or {})}
+        browser, "/account/keys/new", "/account/keys", {"key_name": key_name, **(data or {})}
     )
     assert response.status_code == 200
     return find_shown_secret(response.text)
@@ -106,7 +106,7 @@ def make_key(browser: httpx.Client, key_name: str, data: dict[str, str | list[st
 def make_viewer(admin: httpx.Client, enforced_url: str) -> httpx.Client:
     # a person in the viewers group, logged in in a browser of their own, which the test closes
     invited: httpx.Response = post_form(
-        admin, "/admin/users", "/admin/users/invite", {"username": "viv", "groups": ["viewers"]}
+        admin, "/admin/users/invite", "/admin/users/invite", {"username": "viv", "groups": ["viewers"]}
     )
     viewer: httpx.Client = httpx.Client(base_url=enforced_url, timeout=30.0)
     accept_invite(viewer, find_shown_secret(invited.text))
@@ -115,10 +115,18 @@ def make_viewer(admin: httpx.Client, enforced_url: str) -> httpx.Client:
 
 # ----------------------------------------------------------------------------------------------------------------------
 def test_01_a_person_makes_a_key_whose_secret_is_shown_once(admin: httpx.Client) -> None:
-    made: httpx.Response = post_form(admin, "/account/keys", "/account/keys", {"key_name": "laptop"})
+    inventory_before: httpx.Response = admin.get("/account/keys")
+    invalid_days: httpx.Response = post_form(
+        admin, "/account/keys/new", "/account/keys", {"key_name": "laptop", "expires_in_days": "abc"}
+    )
+    made: httpx.Response = post_form(admin, "/account/keys/new", "/account/keys", {"key_name": "laptop"})
     secret: str = find_shown_secret(made.text)
     listing: httpx.Response = admin.get("/account/keys")
 
+    assert 'href="/account/keys/new"' in inventory_before.text
+    assert 'name="key_name"' not in inventory_before.text
+    assert invalid_days.status_code == 400
+    assert 'value="laptop"' in invalid_days.text
     assert secret.startswith("bp_")
     assert "laptop" in listing.text
     assert secret[:8] in listing.text
@@ -167,11 +175,15 @@ def test_04_ci_commits_with_the_key_of_a_service_account(
 ) -> None:
     made: httpx.Response = post_form(
         admin,
-        "/account/keys",
+        "/account/keys/service-accounts/new",
         "/account/keys/service-accounts",
         {"username": "ci", "display_name": "Nightly ETL", "groups": ["writers"]},
     )
-    user_id_match: re.Match[str] | None = re.search(r'<option value="([0-9a-f]+)" selected>Nightly ETL', made.text)
+    assert made.status_code == 303
+    carried_new_key_page: httpx.Response = admin.get(made.headers["location"])
+    user_id_match: re.Match[str] | None = re.search(
+        r'<option value="([0-9a-f]+)" selected>Nightly ETL', carried_new_key_page.text
+    )
     assert user_id_match is not None
     secret: str = make_key(admin, "ci-main", {"user_id": user_id_match.group(1)})
 
@@ -186,8 +198,7 @@ def test_04_ci_commits_with_the_key_of_a_service_account(
         committed: types.CommitResponse = client.commit(txn_uuid)
     users: httpx.Response = admin.get("/admin/users")
 
-    assert made.status_code == 200
-    assert "The service account ci was made." in made.text
+    assert "The service account ci was made." in carried_new_key_page.text
     assert committed.seq == 2
     assert "service account" in users.text
     assert "API keys only" in users.text
@@ -198,21 +209,24 @@ def test_05_only_administrators_make_keys_for_others_and_service_accounts(
     admin: httpx.Client, enforced_url: str
 ) -> None:
     admin_page: httpx.Response = admin.get("/account/keys")
-    admin_id_match: re.Match[str] | None = re.search(r'<option value="([0-9a-f]+)" selected>', admin_page.text)
+    admin_new_key_page: httpx.Response = admin.get("/account/keys/new")
+    admin_id_match: re.Match[str] | None = re.search(r'<option value="([0-9a-f]+)" selected>', admin_new_key_page.text)
     assert admin_id_match is not None
     viewer: httpx.Client = make_viewer(admin, enforced_url)
     viewer_page: httpx.Response = viewer.get("/account/keys")
+    viewer_service_account_form: httpx.Response = viewer.get("/account/keys/service-accounts/new")
     for_someone_else: httpx.Response = post_form(
-        viewer, "/account/keys", "/account/keys", {"key_name": "sneaky", "user_id": admin_id_match.group(1)}
+        viewer, "/account/keys/new", "/account/keys", {"key_name": "sneaky", "user_id": admin_id_match.group(1)}
     )
     service_account: httpx.Response = post_form(
-        viewer, "/account/keys", "/account/keys/service-accounts", {"username": "ci"}
+        viewer, "/account/keys/new", "/account/keys/service-accounts", {"username": "ci"}
     )
     viewer.close()
 
     assert "Every key" in admin_page.text
     assert "Every key" not in viewer_page.text
-    assert "Make a service account" not in viewer_page.text
+    assert "/account/keys/service-accounts/new" not in viewer_page.text
+    assert viewer_service_account_form.status_code == 403
     assert for_someone_else.status_code == 403
     assert service_account.status_code == 403
 
@@ -231,7 +245,7 @@ def test_07_a_read_only_key_reads_repositories_but_cannot_write_or_administer(
     admin: httpx.Client, enforced_url: str
 ) -> None:
     made: httpx.Response = post_form(
-        admin, "/account/keys", "/account/keys", {"key_name": "mcp-reader", "is_read_only": "on"}
+        admin, "/account/keys/new", "/account/keys", {"key_name": "mcp-reader", "is_read_only": "on"}
     )
     secret: str = find_shown_secret(made.text)
     listing_page: httpx.Response = admin.get("/account/keys")

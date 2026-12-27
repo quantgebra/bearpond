@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Edit roles: {{ page.display_name }}</h1>
+        <p class="page-meta"><code>{{ page.username }}</code><span class="meta-separator">|</span>{{ page.issuer_text }}</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="{{ page.action_path }}" class="stack">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <fieldset class="field">
+            <legend>Assigned roles</legend>
+            <div class="stack">
+                {% for option in page.group_options %}
+                <label class="check">
+                    <input type="checkbox" name="groups" value="{{ option.group_name }}"{% if option.is_selected %} checked{% endif %}>
+                    <span><strong>{{ option.group_name }}</strong>{% if option.description %} <span class="muted">— {{ option.description }}</span>{% endif %}</span>
+                </label>
+                {% else %}
+                <span class="muted">There are no roles yet. <a class="text-link" href="/admin/roles/new">Create a role</a>.</span>
+                {% endfor %}
+            </div>
+        </fieldset>
+        {% if page.mapped_group_names %}
+        <div class="field">
+            <span>Roles inherited from OIDC group mappings</span>
+            <div class="chips">{% for group_name in page.mapped_group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}</div>
+            <small>Inherited automatically from the user's latest OIDC login claims. Manage group mappings on the <a class="text-link" href="/admin/roles">Roles</a> page.</small>
+        </div>
+        {% endif %}
+        <div class="row-actions">
+            <button class="button primary">Save roles</button>
+            <a class="button" href="/admin/users">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

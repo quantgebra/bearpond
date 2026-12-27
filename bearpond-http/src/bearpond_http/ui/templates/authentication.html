@@ -55,7 +55,7 @@
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="4" class="empty">No OIDC provider configured yet: people log in with accounts of this server.</td></tr>
+            <tr><td colspan="4" class="empty">No OIDC provider configured yet: people log in with accounts of this server. <a class="text-link" href="/admin/auth/providers/new">Add a provider</a>.</td></tr>
             {% endfor %}
         </tbody>
     </table>
@@ -68,7 +68,7 @@
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
         <label class="field"><span>Minutes that a login lasts</span><input name="session_duration_minutes" type="number" min="1" max="43200" value="{{ page.session_duration_minutes }}" required></label>
         <label class="check"><input type="checkbox" name="is_local_enabled"{% if page.is_local_enabled %} checked{% endif %}>People can log in with an account of this server</label>
-        <div><button class="button primary">Save</button></div>
+        <div><button class="button">Save settings</button></div>
     </form>
 </section>
 {% endblock %}

@@ -1,0 +1,48 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Add permission rule</h1>
+        <p class="page-meta">Grant a role global or single-repository permissions</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="/admin/roles/rules" class="stack">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>Role</span>
+            <select name="group_name">
+                {% for choice in page.role_choices %}
+                <option value="{{ choice.value }}"{% if choice.is_selected %} selected{% endif %}>{{ choice.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="field">
+            <span>Permission</span>
+            <select name="permission_name">
+                {% for permission in page.permission_options %}
+                <option value="{{ permission.name }}"{% if permission.is_selected %} selected{% endif %}>{{ permission.label }}{% if not permission.is_per_repository %} (entire server){% endif %}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <ul class="hints form-hints">
+            {% for permission in page.permission_options %}<li><strong>{{ permission.label }}</strong>: {{ permission.description }}</li>{% endfor %}
+        </ul>
+        <label class="field">
+            <span>Repository scope</span>
+            <select name="repo_name">
+                {% for choice in page.repo_choices %}
+                <option value="{{ choice.value }}"{% if choice.is_selected %} selected{% endif %}>{{ choice.label }}</option>
+                {% endfor %}
+            </select>
+            <small>Choose <code>every repository</code> for global access, or limit <strong>Read</strong> / <strong>Write</strong> to one repository.</small>
+        </label>
+        <div class="row-actions">
+            <button class="button primary">Add permission rule</button>
+            <a class="button" href="/admin/roles#permission-rules">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

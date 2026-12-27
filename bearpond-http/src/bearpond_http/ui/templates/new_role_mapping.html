@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Map OIDC group to role</h1>
+        <p class="page-meta">Users signing in with a matching OIDC group claim automatically inherit the mapped BearPond role and its permissions</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    {% if page.has_providers %}
+    <form method="post" action="/admin/roles/map" class="stack" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>OIDC provider</span>
+            <select name="provider_name">
+                {% for choice in page.provider_choices %}
+                <option value="{{ choice.value }}"{% if choice.is_selected %} selected{% endif %}>{{ choice.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="field">
+            <span>OIDC group claim value</span>
+            <input name="provider_group_name" value="{{ page.provider_group_name }}" required autofocus list="seen-groups" placeholder="e.g. authentik Admins">
+            <datalist id="seen-groups">{% for seen_group in page.seen_group_names %}<option value="{{ seen_group }}">{% endfor %}</datalist>
+            <small>Exact group string sent in the provider's configured groups claim.</small>
+        </label>
+        <label class="field">
+            <span>BearPond role</span>
+            <select name="group_name">
+                {% for choice in page.role_choices %}
+                <option value="{{ choice.value }}"{% if choice.is_selected %} selected{% endif %}>{{ choice.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <div class="row-actions">
+            <button class="button primary">Map group to role</button>
+            <a class="button" href="/admin/roles">Cancel</a>
+        </div>
+    </form>
+    {% else %}
+    <p class="muted">No OIDC identity provider is configured yet. Add a provider first before mapping external OIDC groups to BearPond roles.</p>
+    <div class="row-actions">
+        <a class="button primary" href="/admin/auth/providers/new">Add a provider</a>
+        <a class="button" href="/admin/roles">Back to Roles</a>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

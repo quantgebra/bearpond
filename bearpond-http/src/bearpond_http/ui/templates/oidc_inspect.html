@@ -34,13 +34,7 @@
                 <div class="row-buttons">
                     <span class="chip">{{ group_name }}</span>
                     {% if shell.head.user and shell.head.user.is_administrator and page.available_role_names %}
-                    <form method="post" action="/admin/roles/map" class="inline-edit">
-                        <input type="hidden" name="_csrf" value="{{ shell.head.user.csrf_token }}">
-                        <input type="hidden" name="provider_name" value="{{ page.provider_name }}">
-                        <input type="hidden" name="provider_group_name" value="{{ group_name }}">
-                        <select name="group_name" aria-label="Role for {{ group_name }}">{% for role_name in page.available_role_names %}<option value="{{ role_name }}">{{ role_name }}</option>{% endfor %}</select>
-                        <button class="button small">Map to role</button>
-                    </form>
+                    <a class="button small" href="/admin/roles/mappings/new?provider={{ page.provider_name | urlencode }}&amp;group={{ group_name | urlencode }}">Map to role</a>
                     {% endif %}
                 </div>
                 {% endfor %}

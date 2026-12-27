@@ -3,9 +3,12 @@
 <div class="page-header">
     <div>
         <h1>Users</h1>
-        <p class="page-meta">Accounts of this server, and the people who logged in through a provider</p>
+        <p class="page-meta">Local accounts, service accounts and people who signed in through an OIDC provider</p>
     </div>
-    <a class="button primary" href="#invite">{% include "icons/plus.svg" %}Invite someone</a>
+    <div class="row-buttons">
+        <a class="button" href="/account/keys/service-accounts/new?from=users">Create service account</a>
+        <a class="button primary" href="/admin/users/invite">{% include "icons/plus.svg" %}Invite user</a>
+    </div>
 </div>
 {% if page.error_message %}<p class="alert alert-error" role="alert">{{ page.error_message }}</p>{% endif %}
 {% if page.link %}
@@ -34,24 +37,20 @@
                 </td>
                 <td>{{ row.issuer_text }}</td>
                 <td>
-                    <details class="picker">
-                        <summary>
-                            {% if row.group_names or row.mapped_group_names %}{% for group_name in row.group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}{% for group_name in row.mapped_group_names %}<span class="chip" title="mapped from provider groups">{{ group_name }}</span>{% endfor %}{% else %}<span class="muted">no group</span>{% endif %}
-                            <span class="picker-edit">edit</span>
-                        </summary>
-                        <form method="post" action="/admin/users/{{ row.user_id }}/groups" class="picker-panel">
-                            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-                            {% for option in row.group_options %}
-                            <label class="check"><input type="checkbox" name="groups" value="{{ option.group_name }}"{% if option.is_selected %} checked{% endif %}>{{ option.group_name }}</label>
-                            {% endfor %}
-                            <button class="button primary">Save</button>
-                        </form>
-                    </details>
+                    {% if row.group_names or row.mapped_group_names %}
+                    <div class="chips">
+                        {% for group_name in row.group_names %}<span class="chip">{{ group_name }}</span>{% endfor %}
+                        {% for group_name in row.mapped_group_names %}<span class="chip" title="mapped from provider groups">{{ group_name }}</span>{% endfor %}
+                    </div>
+                    {% else %}
+                    <span class="muted">no role</span>
+                    {% endif %}
                 </td>
                 <td>{% with when = row.last_login_at %}{% include "time.html" %}{% endwith %}</td>
                 <td class="actions">
                     <div class="row-buttons">
                         {% if row.is_disabled %}<span class="status"><i class="dot dot-red"></i>disabled</span>{% elif row.is_service_account %}<span class="status"><i class="dot dot-blue"></i>service account</span>{% elif row.is_waiting_for_password %}<span class="status"><i class="dot dot-amber"></i>invited</span>{% else %}<span class="status"><i class="dot dot-green"></i>active</span>{% endif %}
+                        <a class="button small" href="{{ row.edit_roles_href }}">Edit roles</a>
                         {% if row.is_local %}
                         <form method="post" action="/admin/users/{{ row.user_id }}/reset">
                             <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
@@ -73,29 +72,9 @@
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="5" class="empty">Nobody has logged in or been invited yet.</td></tr>
+            <tr><td colspan="5" class="empty">Nobody has logged in or been invited yet. <a class="text-link" href="/admin/users/invite">Invite a user</a>.</td></tr>
             {% endfor %}
         </tbody>
     </table>
 </div>
-<section class="panel" id="invite">
-    <h2>Invite someone</h2>
-    <p class="muted">This makes an account of this server, and a link that the person chooses their password with.</p>
-    <form method="post" action="/admin/users/invite" class="form-grid">
-        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-        <label class="field"><span>User name</span><input name="username" required pattern="[a-z0-9][a-z0-9._\-]+" placeholder="jdoe"></label>
-        <label class="field"><span>Name to show</span><input name="display_name" placeholder="Jane Doe"></label>
-        <fieldset class="field">
-            <legend>Roles</legend>
-            <div class="checks">
-                {% for option in page.group_options %}
-                <label class="check"><input type="checkbox" name="groups" value="{{ option.group_name }}">{{ option.group_name }}</label>
-                {% else %}
-                <span class="muted">There are no groups yet.</span>
-                {% endfor %}
-            </div>
-        </fieldset>
-        <div><button class="button primary">Make an invitation link</button></div>
-    </form>
-</section>
 {% endblock %}

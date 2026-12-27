@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Invite user</h1>
+        <p class="page-meta">Create a local account on this BearPond server and generate a one-time link for choosing a password</p>
+    </div>
+</div>
+{% if page.error_message %}<p class="alert alert-error narrow-panel" role="alert">{{ page.error_message }}</p>{% endif %}
+
+<section class="panel narrow-panel">
+    <form method="post" action="/admin/users/invite" class="stack" autocomplete="off">
+        <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        <label class="field">
+            <span>User name</span>
+            <input name="username" value="{{ page.username }}" required autofocus pattern="[a-z0-9][a-z0-9._\-]+" placeholder="jdoe">
+            <small>Lowercase letters, digits, dots, underscores and hyphens, starting with a letter or digit.</small>
+        </label>
+        <label class="field">
+            <span>Display name</span>
+            <input name="display_name" value="{{ page.display_name }}" placeholder="Jane Doe">
+            <small>Shown in the sidebar and commit history.</small>
+        </label>
+        <fieldset class="field">
+            <legend>Roles</legend>
+            <div class="checks">
+                {% for option in page.group_options %}
+                <label class="check"><input type="checkbox" name="groups" value="{{ option.group_name }}"{% if option.is_selected %} checked{% endif %}>{{ option.group_name }}</label>
+                {% else %}
+                <span class="muted">There are no roles yet.</span>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <p class="muted">The one-time invitation link is shown once after creation so you can send it directly to the recipient.</p>
+        <div class="row-actions">
+            <button class="button primary">Create invitation link</button>
+            <a class="button" href="/admin/users">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
