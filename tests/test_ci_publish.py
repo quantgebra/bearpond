@@ -261,6 +261,8 @@ def test_03_packrat_publish_stages_unpublished_packages_with_provenance_and_canc
     provenance: ci_publish_pypi.GitHubProvenance = ci_publish_pypi.GitHubProvenance(
         github_repo="https://github.com/quantgebra/bearpond",
         github_commit="0123456789abcdef0123456789abcdef01234567",
+        build_url="https://github.com/quantgebra/bearpond/actions/runs/778899",
+        build_label="CI and Publish #70",
     )
     ci_publish_pypi.publish_distributions(client, tmp_path, version, provenance)
 

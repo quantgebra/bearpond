@@ -195,6 +195,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
+          annotations: ${{ steps.metadata.outputs.annotations }}
           secrets: |
             packrat_api_key=${{ steps.packrat.outputs.api_key }}
           build-args: |
@@ -204,6 +205,19 @@ jobs:
             BUILD_TIME=${{ steps.version.outputs.built_at }}
           cache-from: type=gha,scope=bearpond
           cache-to: type=gha,mode=max,scope=bearpond
+
+      - name: Record OCI build provenance in PackRat
+        if: github.event_name != 'pull_request'
+        env:
+          PACKRAT_API_KEY: ${{ steps.packrat.outputs.api_key }}
+        run: |
+          npx --yes @quantgebra/packrat-cli@dev \
+            --server "${{ steps.packrat.outputs.url }}" \
+            provenance set \
+            --format oci \
+            --package bearpond \
+            --version "${{ steps.push.outputs.digest }}" \
+            --github-env
 
   release:
     name: Register release in YardDog

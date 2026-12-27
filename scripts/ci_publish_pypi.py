@@ -36,10 +36,14 @@ PACKAGES: list[WorkspacePackage] = [
 ]
 
 _GITHUB_ACTIONS_ENV_VAR: str = "GITHUB_ACTIONS"
+_GITHUB_SERVER_URL_ENV_VAR: str = "GITHUB_SERVER_URL"
 _GITHUB_REF_TYPE_ENV_VAR: str = "GITHUB_REF_TYPE"
 _GITHUB_REF_NAME_ENV_VAR: str = "GITHUB_REF_NAME"
 _GITHUB_REPOSITORY_ENV_VAR: str = "GITHUB_REPOSITORY"
 _GITHUB_SHA_ENV_VAR: str = "GITHUB_SHA"
+_GITHUB_RUN_ID_ENV_VAR: str = "GITHUB_RUN_ID"
+_GITHUB_WORKFLOW_ENV_VAR: str = "GITHUB_WORKFLOW"
+_GITHUB_RUN_NUMBER_ENV_VAR: str = "GITHUB_RUN_NUMBER"
 _PACKRAT_URL_ENV_VAR: str = "PACKRAT_URL"
 _PACKRAT_API_KEY_ENV_VAR: str = "PACKRAT_API_KEY"
 
@@ -86,6 +90,8 @@ class GitHubProvenance(NamedTuple):
     # ==================================================================================================================
     github_repo: str
     github_commit: str
+    build_url: str | None = None
+    build_label: str | None = None
 
 
 # ======================================================================================================================
@@ -128,6 +134,8 @@ class _MetadataUpdateBody:
     # ==================================================================================================================
     github_repo: str
     github_commit: str
+    build_url: str | None = None
+    build_label: str | None = None
 
     # ------------------------------------------------------------------------------------------------------------------
     def to_json_bytes(self) -> bytes:
@@ -135,6 +143,10 @@ class _MetadataUpdateBody:
             "githubRepo": self.github_repo,
             "githubCommit": self.github_commit,
         }
+        if self.build_url is not None and self.build_url != "":
+            payload["buildUrl"] = self.build_url
+        if self.build_label is not None and self.build_label != "":
+            payload["buildLabel"] = self.build_label
         return json.dumps(payload).encode("utf-8")
 
 
@@ -187,6 +199,8 @@ class PackRatPypiClient:
         body: _MetadataUpdateBody = _MetadataUpdateBody(
             github_repo=provenance.github_repo,
             github_commit=provenance.github_commit,
+            build_url=provenance.build_url,
+            build_label=provenance.build_label,
         )
         self._request_json("PATCH", f"/transactions/{transaction_id}/metadata", body.to_json_bytes())
 
@@ -440,6 +454,10 @@ def main() -> int:
             repo_root,
             os.environ.get(_GITHUB_REPOSITORY_ENV_VAR, ""),
             os.environ.get(_GITHUB_SHA_ENV_VAR, ""),
+            os.environ.get(_GITHUB_SERVER_URL_ENV_VAR, ""),
+            os.environ.get(_GITHUB_RUN_ID_ENV_VAR, ""),
+            os.environ.get(_GITHUB_WORKFLOW_ENV_VAR, ""),
+            os.environ.get(_GITHUB_RUN_NUMBER_ENV_VAR, ""),
         )
         client: PackRatPypiClient = PackRatPypiClient(packrat_url, api_key)
         publish_distributions(client, args.dist_dir, version, provenance)
@@ -469,16 +487,41 @@ def _resolve_packrat_api_key(raw_value: str) -> str:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-def _resolve_github_provenance(repo_root: Path, github_repository: str, github_sha: str) -> GitHubProvenance | None:
+def _resolve_github_provenance(
+    repo_root: Path,
+    github_repository: str,
+    github_sha: str,
+    github_server_url: str = "",
+    github_run_id: str = "",
+    github_workflow: str = "",
+    github_run_number: str = "",
+) -> GitHubProvenance | None:
     trimmed_repo: str = github_repository.strip()
     resolved_sha: str = github_sha.strip()
     if resolved_sha == "":
         resolved_sha = _run_git(repo_root, ["rev-parse", "HEAD"]).strip()
+    server_url: str = (github_server_url.strip() or "https://github.com").rstrip("/")
+    trimmed_run_id: str = github_run_id.strip()
+    trimmed_workflow: str = github_workflow.strip()
+    trimmed_run_number: str = github_run_number.strip()
+
     result: GitHubProvenance | None = None
     if trimmed_repo != "" and _HEX_SHA_REGEXP.fullmatch(resolved_sha) is not None:
+        build_url: str | None = None
+        build_label: str | None = None
+        if trimmed_run_id != "" and server_url.startswith("https://"):
+            build_url = f"{server_url}/{trimmed_repo}/actions/runs/{trimmed_run_id}"
+            if trimmed_workflow != "" and trimmed_run_number != "":
+                build_label = f"{trimmed_workflow} #{trimmed_run_number}"
+            elif trimmed_workflow != "":
+                build_label = trimmed_workflow
+            elif trimmed_run_number != "":
+                build_label = f"Run #{trimmed_run_number}"
         result = GitHubProvenance(
-            github_repo=f"https://github.com/{trimmed_repo}",
+            github_repo=f"{server_url}/{trimmed_repo}",
             github_commit=resolved_sha,
+            build_url=build_url,
+            build_label=build_label,
         )
     return result
 
