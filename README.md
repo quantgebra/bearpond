@@ -1,17 +1,31 @@
-<h1 align="center">BearPond</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/images/bearpond-wordmark-dark.svg">
+    <img src="./docs/images/bearpond-wordmark-light.svg" alt="BearPond" width="360">
+  </picture>
+</p>
+
+<h3 align="center">Self-hosted transactional data lake and sync client — where bears (Pandas and Polars) come to play</h3>
 
 <p align="center">
-  <strong>Self-hosted transactional data lake and sync client — where bears (Pandas and Polars) come to play.</strong>
+  Atomic Multi-File Commits · Content-Addressed Storage · Verified Local Mirrors · OIDC &amp; RBAC · Streamable HTTP MCP
 </p>
 
 <p align="center">
-  <img src="./docs/images/repository-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
-</p>
-
-<p align="center">
-  BearPond gives research and engineering teams lakehouse semantics — atomic multi-file commits,
-  content-addressed storage, tamper-evident commit chains, verified local mirrors, OIDC/RBAC access control,
-  and AI-ready MCP inspection — from a single Python server process, with no Spark, JVM metastore, or S3 gateway.
+  <a href="https://github.com/quantgebra/bearpond/releases">
+    <img src="https://img.shields.io/github/v/release/quantgebra/bearpond?include_prereleases&amp;label=release&amp;logo=github&amp;logoColor=white" alt="GitHub Release">
+  </a>
+  <a href="https://github.com/quantgebra/bearpond/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/quantgebra/bearpond/ci.yml?branch=main&amp;label=CI&amp;logo=githubactions&amp;logoColor=white" alt="CI Status">
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&amp;logoColor=white" alt="Apache-2.0 License">
+  </a>
+  <img src="https://img.shields.io/badge/python-3.11%2B%20%7C%203.13-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11+ / 3.13">
+  <img src="https://img.shields.io/badge/HTTP-FastAPI-009688?logo=fastapi&amp;logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/metadata-SQLite%20%7C%20PostgreSQL-4169E1?logo=postgresql&amp;logoColor=white" alt="SQLite and PostgreSQL">
+  <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Skills-7C3AED" alt="MCP and Agent Skills">
+  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&amp;logoColor=white" alt="Docker self-hosted">
 </p>
 
 <p align="center">
@@ -57,15 +71,13 @@
 </p>
 
 <p align="center">
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/license-Apache--2.0-blue?logo=apache&logoColor=white" alt="Apache-2.0 License">
-  </a>
-  <img src="https://img.shields.io/badge/python-3.11%2B%20%7C%203.13-3776AB?logo=python&logoColor=white" alt="Python 3.11+ / 3.13">
-  <img src="https://img.shields.io/badge/HTTP-FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
-  <img src="https://img.shields.io/badge/metadata-SQLite%20%7C%20PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="SQLite and PostgreSQL">
-  <img src="https://img.shields.io/badge/AI-MCP%20%2B%20Skills-7C3AED" alt="MCP and Agent Skills">
-  <img src="https://img.shields.io/badge/status-active-brightgreen" alt="Active development">
-  <img src="https://img.shields.io/badge/self--hosted-Docker-2496ED?logo=docker&logoColor=white" alt="Docker self-hosted">
+  <img src="./docs/images/repository-browser.png" alt="BearPond — Repository browser and commit history" width="1440" style="max-width: 100%;">
+</p>
+
+<p align="center">
+  BearPond gives research and engineering teams lakehouse semantics — atomic multi-file commits,
+  content-addressed storage, tamper-evident commit chains, verified local mirrors, OIDC/RBAC access control,
+  and AI-ready MCP inspection — from a single Python server process, with no Spark, JVM metastore, or S3 gateway.
 </p>
 
 ---
@@ -149,7 +161,7 @@ Three rules keep concurrent writers honest:
 * Content-before-pointers crash safety: data streams to content-addressed storage before a single SQL transaction flips live pointers
 * Dual storage path: zero-copy loose blobs for large Parquet files (`>= 1 MiB`) and `zlib`-compressed `BPP1` packfiles + `BPB1` batch streaming for small files (`< 1 MiB`)
 * Tamper-evident `commit_hash` chain across parent hash, `seq`, timestamp, author, reason, and sorted file changes
-* Non-destructive `bearpond revert <seq>` that records a new forward commit restoring an earlier snapshot
+* Non-destructive `bearpond revert --seq <seq>` that records a new forward commit restoring an earlier snapshot
 * SQLite out of the box or PostgreSQL (`bearpond` + `auth` schemas) with automatic Alembic migrations on startup
 
 ### Verified local workspaces & subset mirrors
@@ -157,12 +169,12 @@ Three rules keep concurrent writers honest:
 * Git-like offline staging (`bearpond add`, `bearpond rm`, `bearpond status`) and remote repointing (`bearpond remote`) backed by `.bearpond/workspace.sqlite`
 * Fast drift detection via `(mtime_ns, size)` stat caching before SHA-256 re-hashing
 * Incremental pulls via `/manifest-diff` that transfer only net changed bytes since the workspace's current `seq`
-* Subset clones and filtered mirrors (`--query "exchange=NYSE,year=2026" --query "exchange=NASDAQ,year=2026"`, evaluated as an OR of AND-groups)
+* Subset clones and filtered mirrors (`--query exchange=NYSE year=2026 --query exchange=NASDAQ year=2026`, evaluated as an OR of AND-groups)
 * Atomic temp-file-plus-rename writes with every downloaded file verified against its manifest `sha256`
 
 ### Server-rendered Web UI
 
-* Built into the same FastAPI process with dark and light themes, `Data` / `Integrate` / `Admin` sidebar navigation, and zero JavaScript build step
+* Built into the same FastAPI process with dark and light themes, `Data` / `Integrate` / `Admin` sidebar navigation, dedicated inventory-to-create/edit workflows, and zero JavaScript build step
 * Administrator repository creation (`/repositories/new`) and repository settings with in-place repository renaming and modal confirmation-guarded deletion (`/repositories/<name>/settings`)
 * Dedicated `LLM tools` page (`/llm-tools`) with copyable MCP client configurations and agent skill installation commands
 * S3-style prefix/directory browsing, file sizes, SHA-256 digests, and direct file downloads
@@ -171,10 +183,10 @@ Three rules keep concurrent writers honest:
 ### Identity, access & API keys
 
 * Powered by `barnowl-py` (`barnowl-auth`, `barnowl-rbac`, `barnowl-http`)
-* Local accounts provisioned via one-time invitation and password-reset links (Argon2id password hashing; SHA-256 hashed bearer tokens)
-* OpenID Connect (OIDC) SSO (`/admin/auth`) with PKCE, `RS256` / `ES256` / `EdDSA` / `HS256` ID-token verification, and dry-run login & claim inspector
-* Role-based access rules (`view`, `read`, `write`, `admin`) and OIDC group → BearPond role mappings (`/admin/roles`) scoped globally or to individual repositories
-* Personal and non-interactive service-account `bp_...` API keys (`/account/keys`) with optional expiration and read-only enforcement
+* Local accounts provisioned via one-time invitation (`/admin/users/invite`) and password-reset links (Argon2id password hashing; SHA-256 hashed bearer tokens)
+* OpenID Connect (OIDC) SSO (`/admin/auth` and `/admin/auth/providers/new`) with PKCE, `RS256` / `ES256` / `EdDSA` / `HS256` ID-token verification, and dry-run login & claim inspector
+* Role-based access rules (`view`, `read`, `write`, `admin`) and OIDC group → BearPond role mappings (`/admin/roles`, `/admin/roles/new`, `/admin/roles/rules/new`, `/admin/roles/mappings/new`) scoped globally or to individual repositories
+* Personal and non-interactive service-account `bp_...` API keys (`/account/keys`, `/account/keys/new`, `/account/keys/service-accounts/new`) with optional expiration and read-only enforcement
 
 ## View more screenshots
 
@@ -190,7 +202,7 @@ See the [full Web UI screenshot gallery](docs/screenshots.md) for additional vie
 
 Every BearPond HTTP server hosts a **read-only** [Model Context Protocol](https://modelcontextprotocol.io) (MCP) Streamable HTTP endpoint at `POST /mcp`, plus downloadable agent skills for both data workspaces and server administration.
 
-With a `bp_...` API key (ideally created with the **read-only** cap at `/account/keys`), an AI assistant can:
+With a `bp_...` API key (ideally created with the **read-only** cap at `/account/keys/new`), an AI assistant can:
 
 * `list_repositories` — discover readable repositories, current `seq`, file counts, byte totals, and latest commits;
 * `get_repository_summary` — inspect a single repository's head version and storage summary;
@@ -202,7 +214,7 @@ Writes and bulk file transfers intentionally stay out of `/mcp` so agents perfor
 
 ### Connecting an MCP client
 
-Generate an API key at `https://bearpond.example.com/account/keys` and add BearPond to your MCP client configuration (Claude Code, Cursor, Antigravity, Claude Desktop, Windsurf, etc.):
+Generate an API key at `https://bearpond.example.com/account/keys/new` and add BearPond to your MCP client configuration (Claude Code, Cursor, Antigravity, Claude Desktop, Windsurf, etc.):
 
 ```json
 {
@@ -246,14 +258,16 @@ BEARPOND_CONFIG_DIR=./pond-data bearpond-http serve --host 127.0.0.1 --port 8000
 Or with Docker:
 
 ```bash
+mkdir -p ./pond-data
 docker run -d \
   --name bearpond \
+  --user "$(id -u):$(id -g)" \
   -p 8000:8000 \
   -v "$(pwd)/pond-data:/data" \
   bearpond:local
 ```
 
-> **First account in enforced mode.** When `auth.mode: enforced` is configured in `/data/server.yaml` and no users exist yet, BearPond logs a one-time `/invite/<token>` link on startup for the initial `admin` account. Open that link in your browser to choose a password, create repositories in the Web UI, and mint a `bp_...` API key under **API keys**.
+> **First account in enforced mode.** When `auth.mode: enforced` is configured in `/data/server.yaml` and no users exist yet, BearPond logs a one-time `/invite/<token>` link on startup for the initial `admin` account. Open that link in your browser to choose a password, create repositories in the Web UI (`/repositories/new`), and mint a `bp_...` API key under **API keys** (`/account/keys/new`).
 
 ### 2. Create a repository, commit files, and pull
 
@@ -261,7 +275,7 @@ docker run -d \
 # Authenticate the CLI against an enforced server (saved in ~/.config/bearpond/credentials, mode 0600)
 bearpond login http://127.0.0.1:8000
 
-# Create a repository (or create one from the Web UI at /repositories)
+# Create a repository (or create one from the Web UI at /repositories/new)
 bearpond repo-create http://127.0.0.1:8000/daily-equities-data
 
 # Clone into a local workspace, stage Parquet partitions, and commit atomically
@@ -281,7 +295,7 @@ bearpond commit -m "publish 2026 NYSE daily bars"
 ```bash
 # Clone only NYSE 2026 partitions onto an analyst workstation
 bearpond clone http://127.0.0.1:8000/daily-equities-data ./nyse-2026 \
-  --query "exchange=NYSE,year=2026"
+  --query exchange=NYSE year=2026
 
 # Later, incrementally sync new commits
 cd ./nyse-2026 && bearpond pull
@@ -378,7 +392,7 @@ bearpond/
 
 | Directory | Distribution | CLI | Description |
 |---|---|---|---|
-| [`bearpond-client`](bearpond-client) | `bearpond` | `bearpond` | Workspace sync client (`login`, `repos`, `ls`, `repo-create`, `clone`, `add`, `rm`, `commit`, `pull`, `revert`, `status`, `log`, `skill`) |
+| [`bearpond-client`](bearpond-client) | `bearpond` | `bearpond` | Workspace sync client (`login`, `logout`, `repo-create`, `repo-rename`, `repo-list`, `repo-info`, `ls`, `clone`, `remote`, `add`, `rm`, `status`, `commit`, `pull`, `log`, `revert`, `skill`) |
 | [`bearpond-http`](bearpond-http) | `bearpond-http` | `bearpond-http` | FastAPI HTTP server (`serve`), recovery/admin auth CLI (`auth`), `/mcp`, `/skills`, and server-rendered Web UI |
 | [`bearpond-server`](bearpond-server) | `bearpond-server` | — | Core transactional lake engine, SQLAlchemy/Alembic metadata store (`sqlite` & `postgres`), and `ObjectStore` |
 | [`bearpond-protocol`](bearpond-protocol) | `bearpond-protocol` | — | Pydantic wire types, `PROTOCOL_VERSION` handshake, and streaming batch/packfile codecs |
@@ -480,7 +494,7 @@ Database schema migrations for both the `bearpond` and `auth` schemas run automa
 * [x] PostgreSQL metadata backend alongside SQLite (`bearpond` + `auth` schemas)
 * [x] Commit-scoped `BPP1` packfiles, `BPB1` batch streaming, `/manifest-diff`, and `.bearpond/workspace.sqlite` stat cache
 * [x] OIDC SSO, group-to-role mapping, repository-scoped RBAC, and `bp_...` API keys
-* [x] Web UI repository creation and deletion
+* [x] Web UI and CLI repository creation, renaming, and deletion
 * [x] Streamable HTTP read-only `/mcp` endpoint and bundled agent skills
 * [ ] Garbage collection to reclaim unreferenced orphan and historical objects
 * [ ] Configurable version retention policies per repository
