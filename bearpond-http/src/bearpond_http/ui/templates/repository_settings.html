@@ -15,7 +15,7 @@
     <p class="muted">Renaming preserves commit history, content-addressed objects and repository-scoped role rules. Update any existing local workspace clones with <code>{{ page.remote_update_hint }}</code>.</p>
     <form method="post" action="{{ page.rename_action_path }}" class="inline-edit" autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
-        <input name="new_name" value="{{ page.rename_value }}" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="128" aria-label="Repository name">
+        <input name="new_name" value="{{ page.rename_value }}" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="128" title="Letters, digits, hyphens and underscores, starting with a letter or digit." aria-label="Repository name">
         <button class="button primary">Rename</button>
     </form>
 </section>

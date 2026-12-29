@@ -232,7 +232,7 @@ class UsersPage(page_resource.PageResource):
             )
             user_role_record.UserRoleRecord.set_user_roles(services.session, user_and_link.user, roles)
             link_box: LinkBox = UsersPage.make_link_box(
-                user_and_link.link, username.strip().lower(), services.config.base_url
+                user_and_link.link, user_and_link.user.username, services.config.base_url
             )
             response = self._send_users(services, found, link_box, None, 200)
         except auth_error.AuthError as error:

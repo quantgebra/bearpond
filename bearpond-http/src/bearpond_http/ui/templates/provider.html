@@ -13,7 +13,7 @@
     <form method="post" action="{{ page.action_path }}" class="stack form-top" autocomplete="off">
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
         {% if page.is_new %}
-        <label class="field"><span>Name</span><input name="provider_name" value="{{ page.provider_name }}" required autofocus pattern="[a-z0-9][a-z0-9\-]*" placeholder="authentik"><small>Lower case letters, digits and dashes. It is in the address of the login and never changes.</small></label>
+        <label class="field"><span>Name</span><input name="provider_name" value="{{ page.provider_name }}" required autofocus pattern="[a-z0-9][a-z0-9\-]*" title="Lowercase letters, digits and hyphens, starting with a letter or digit." placeholder="authentik"><small>Lower case letters, digits and dashes. It is in the address of the login and never changes.</small></label>
         {% endif %}
         <label class="field"><span>Name on the login page</span><input name="label" value="{{ page.label }}" required placeholder="Company login"></label>
         <label class="field"><span>Issuer</span><input name="issuer" value="{{ page.issuer }}" required type="url" placeholder="https://auth.example.com/application/o/bearpond/"></label>

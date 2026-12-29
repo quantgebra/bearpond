@@ -13,12 +13,12 @@
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
         <label class="field">
             <span>User name</span>
-            <input name="username" value="{{ page.username }}" required autofocus pattern="[a-z0-9][a-z0-9._\-]+" placeholder="jdoe">
-            <small>Lowercase letters, digits, dots, underscores and hyphens, starting with a letter or digit.</small>
+            <input name="username" value="{{ page.username }}" required autofocus autocomplete="off" maxlength="254" pattern="\s*[A-Za-z0-9][A-Za-z0-9._+@\-]{1,253}\s*" title="2 to 254 characters (such as jdoe or jane@example.com): letters, digits, and . _ - + @, starting with a letter or digit." placeholder="jdoe or jane@example.com">
+            <small>2 to 254 characters (such as <code>jdoe</code> or an email address): letters, digits, dots, underscores, hyphens, <code>+</code> and <code>@</code>, starting with a letter or digit. Stored in lowercase.</small>
         </label>
         <label class="field">
             <span>Display name</span>
-            <input name="display_name" value="{{ page.display_name }}" placeholder="Jane Doe">
+            <input name="display_name" value="{{ page.display_name }}" autocomplete="off" placeholder="Jane Doe">
             <small>Shown in the sidebar and commit history.</small>
         </label>
         <fieldset class="field">

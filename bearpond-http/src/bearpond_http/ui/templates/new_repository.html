@@ -12,7 +12,7 @@
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
         <label class="field">
             <span>Repository name</span>
-            <input name="repo_name" value="{{ page.repo_name }}" required autofocus pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="128" placeholder="daily-equities-data">
+            <input name="repo_name" value="{{ page.repo_name }}" required autofocus pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" maxlength="128" title="Letters, digits, hyphens and underscores, starting with a letter or digit." placeholder="daily-equities-data">
             <small>Letters, digits, hyphens and underscores, starting with a letter or digit.</small>
         </label>
         <p class="muted">Once created, clone it locally with <code>bearpond clone {{ page.server_base_url }}/&lt;name&gt;</code> and configure role permissions on the <a class="text-link" href="/admin/roles#permission-rules">Roles</a> page.</p>

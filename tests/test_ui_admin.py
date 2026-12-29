@@ -961,3 +961,67 @@ def test_17_an_administrator_renames_a_repository_from_its_settings_page(
     assert "year=2024/" in new_repo_page.text
     assert 'href="/repositories/alpha-v2"' in roles_after_rename.text
     assert 'href="/repositories/alpha"' not in roles_after_rename.text
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_18_an_administrator_invites_email_and_mixed_case_usernames(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    # inspect the HTML5 pattern on both username forms so email addresses, mixed case, and outer spaces pass browser validation
+    invite_form_page: httpx.Response = admin.get("/admin/users/invite")
+    service_form_page: httpx.Response = admin.get("/account/keys/service-accounts/new")
+    invite_pattern_match: re.Match[str] | None = re.search(
+        r'<input[^>]*name="username"[^>]*pattern="([^"]+)"', invite_form_page.text
+    )
+    service_pattern_match: re.Match[str] | None = re.search(
+        r'<input[^>]*name="username"[^>]*pattern="([^"]+)"', service_form_page.text
+    )
+    assert invite_pattern_match is not None
+    assert service_pattern_match is not None
+    invite_pattern: re.Pattern[str] = re.compile(rf"^(?:{html.unescape(invite_pattern_match.group(1))})$")
+    service_pattern: re.Pattern[str] = re.compile(rf"^(?:{html.unescape(service_pattern_match.group(1))})$")
+    for valid_username in [
+        "carter.mccullum@example.com",
+        "Carter.McCullum@Example.com",
+        " carter.mccullum+research@example.com ",
+        "Carter",
+        "jdoe",
+    ]:
+        assert invite_pattern.fullmatch(valid_username) is not None
+        assert service_pattern.fullmatch(valid_username) is not None
+    assert invite_pattern.fullmatch("a") is None
+    assert invite_pattern.fullmatch("@example.com") is None
+
+    # invite an email-address user with mixed case and surrounding spaces, then accept the link and log back in
+    invited: httpx.Response = post_form(
+        admin,
+        "/admin/users/invite",
+        "/admin/users/invite",
+        {
+            "username": " Carter.McCullum@Example.com ",
+            "display_name": "Carter McCullum",
+            "groups": ["writers"],
+        },
+    )
+    assert invited.status_code == 200
+    assert "<code>carter.mccullum@example.com</code>" in invited.text
+    invite_link: str = find_link_url(invited.text)
+
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as user_browser:
+        accept_invite(user_browser, invite_link)
+        logged_in_home: httpx.Response = user_browser.get("/repositories")
+        assert logged_in_home.status_code == 200
+        assert "Carter McCullum" in logged_in_home.text
+        post_form(user_browser, "/repositories", "/logout", {})
+
+        relogin: httpx.Response = user_browser.post(
+            "/login",
+            data={
+                "username": "Carter.McCullum@Example.com",
+                "password": STRONG_PASSWORD,
+                "next": "/repositories",
+            },
+        )
+        assert relogin.status_code == 303
+        assert user_browser.get("/repositories").status_code == 200
+

@@ -13,7 +13,7 @@
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
         <label class="field">
             <span>Role name</span>
-            <input name="group_name" value="{{ page.group_name }}" required autofocus pattern="[A-Za-z0-9._:\-]+" maxlength="64" placeholder="equities-desk">
+            <input name="group_name" value="{{ page.group_name }}" required autofocus pattern="[A-Za-z0-9._:\-]+" maxlength="64" title="Letters, digits, dots, colons, underscores and hyphens." placeholder="equities-desk">
             <small>Letters, digits, dots, colons, underscores and hyphens.</small>
         </label>
         <label class="field">
