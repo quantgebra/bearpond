@@ -446,12 +446,11 @@ The Web UI lives in `bearpond-http/src/bearpond_http/ui/`. Each group of pages i
 
 ### Build the image
 
-From the repository root (supplying a BuildKit secret for the private PyPI index hosting `barnowl-*`):
+From the repository root (optionally supplying a BuildKit `pip.conf` secret when pulling pre-release `barnowl-*` dependencies from a private PackRat PyPI index):
 
 ```bash
 DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile \
-  --build-arg PACKRAT_URL="https://artifacts.example.com" \
-  --secret id=packrat_api_key,src="$HOME/.config/packrat/credentials.env" \
+  --secret id=pipconf,src="$HOME/.config/pip/pip.conf" \
   -t bearpond:local .
 ```
 

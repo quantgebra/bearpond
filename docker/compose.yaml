@@ -2,7 +2,7 @@
 #
 #     DOCKER_BUILDKIT=1 docker compose -f docker/compose.yaml up --build -d
 #
-# Set BEARPOND_IMAGE=packrat.quantelligent.ai/bearpond:latest to pull the published image instead, and set
+# Set BEARPOND_IMAGE=ghcr.io/quantgebra/bearpond:latest to pull the published image instead, and set
 # BEARPOND_UID / BEARPOND_GID to run as a specific host system user's UID:GID (mapped in /tmp via libnss_wrapper).
 # Everything BearPond stores (SQLite database when BEARPOND_DATABASE_URL is unset, and content-addressed objects) lives
 # in the data directory mounted at /data.
@@ -14,7 +14,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
       secrets:
-        - packrat_api_key
+        - pipconf
     image: ${BEARPOND_IMAGE:-bearpond:local}
     user: "${BEARPOND_UID:+${BEARPOND_UID}:${BEARPOND_GID}}"
     restart: unless-stopped
@@ -36,5 +36,5 @@ services:
       - no-new-privileges:true
 
 secrets:
-  packrat_api_key:
-    file: ${PACKRAT_CREDENTIALS_FILE:-~/.config/packrat/credentials.env}
+  pipconf:
+    file: ${PIP_CONFIG_FILE:-~/.config/pip/pip.conf}

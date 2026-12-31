@@ -1,0 +1,35 @@
+name: Promote Release to Public PyPI & GHCR
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact SemVer version in PackRat to promote publicly (e.g. 0.1.80).
+        required: true
+        type: string
+      dist_tag:
+        description: Release channel tag ("latest" for GA, or prerelease channel).
+        required: false
+        type: string
+        default: "latest"
+
+permissions:
+  contents: write
+  id-token: write
+  packages: write
+
+jobs:
+  promote:
+    uses: quantgebra/yarddog-workflows/.github/workflows/promote-release.yaml@main
+    with:
+      version: ${{ inputs.version }}
+      dist_tag: ${{ inputs.dist_tag }}
+      pypi_packages: "bearpond-protocol bearpond-server bearpond-http bearpond"
+      oci_source_repository: ${{ vars.PACKRAT_OCI_REPO || 'bearpond' }}
+      ghcr_image: ghcr.io/${{ github.repository_owner }}/bearpond
+      packrat_url: ${{ vars.PACKRAT_URL }}
+      packrat_oci_registry: ${{ vars.PACKRAT_OCI_REGISTRY }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_OCI_REGISTRY: ${{ secrets.PACKRAT_OCI_REGISTRY }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}

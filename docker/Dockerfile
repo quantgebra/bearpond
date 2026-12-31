@@ -1,8 +1,10 @@
+# syntax=docker/dockerfile:1.7
 # the BearPond HTTP server image; build from the repository root with:
 #
-#     DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile \
-#       --secret id=packrat_api_key,src=$HOME/.config/packrat/credentials.env \
-#       -t bearpond:local .
+#     DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile -t bearpond:local .
+#
+# (When pulling pre-release barnowl-* packages from a private PackRat PyPI index, pass
+# `--secret id=pipconf,src=$HOME/.config/pip/pip.conf` so credentials never enter any image layer.)
 #
 # Everything BearPond stores (SQLite database when BEARPOND_DATABASE_URL is unset, content-addressed objects, and any
 # optional server.yaml) lives under /data. The container can run as any deployment-time UID:GID via Docker `user:` /
@@ -11,7 +13,6 @@
 ARG PYTHON_VERSION=3.13
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
-ARG PACKRAT_URL="https://packrat.quantelligent.ai"
 
 WORKDIR /build
 RUN python -m venv /opt/bearpond \
@@ -21,18 +22,10 @@ COPY bearpond-protocol bearpond-protocol
 COPY bearpond-server bearpond-server
 COPY bearpond-http bearpond-http
 
-# install bearpond and its barnowl-* dependencies using a transient BuildKit secret so no API key enters any layer
-RUN --mount=type=secret,id=packrat_api_key,required=true \
+# install bearpond and its barnowl-* dependencies using an optional transient BuildKit pip.conf secret mount
+RUN --mount=type=secret,id=pipconf,target=/etc/pip.conf,required=false \
     --mount=type=cache,target=/root/.cache/pip \
-    set -eu; \
-    key="$(sed -n -e 's/^[[:space:]]*PACKRAT_API_KEY=[[:space:]]*//p' -e '/^[[:space:]]*#/d' -e '/=/d' -e '/[^[:space:]]/p' /run/secrets/packrat_api_key | head -n 1 | tr -d '\r\n ')"; \
-    test -n "$key"; \
-    base="${PACKRAT_URL%/}"; \
-    host="${base#https://}"; \
-    host="${host#http://}"; \
-    case "$base" in http://*) scheme="http" ;; *) scheme="https" ;; esac; \
-    PIP_EXTRA_INDEX_URL="${scheme}://__token__:${key}@${host}/pypi/main/simple/" \
-        /opt/bearpond/bin/pip install --no-compile \
+    /opt/bearpond/bin/pip install --no-compile \
         ./bearpond-protocol \
         "./bearpond-server[postgres]" \
         ./bearpond-http \

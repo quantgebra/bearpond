@@ -1,10 +1,10 @@
-name: CI and Publish
+name: CI and Publish to PackRat
 
 on:
   pull_request:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
@@ -15,9 +15,10 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Run tests (${{ matrix.os }})
+  verify:
+    name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     permissions:
       contents: read
     strategy:
@@ -26,235 +27,110 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
         python-version: ["3.13"]
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: bearpond-*/pyproject.toml
 
-      # barnowl-* packages are published to PackRat rather than public PyPI
       - name: Configure PackRat PyPI index
-        env:
-          PACKRAT_URL: https://packrat.quantelligent.ai
-          PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
-        run: |
-          python -c "import os, pathlib, sys; raw = os.environ.get('PACKRAT_API_KEY', '').strip(); key = raw.removeprefix('PACKRAT_API_KEY=').strip() if raw.startswith('PACKRAT_API_KEY=') else raw; key or sys.exit('PACKRAT_API_KEY secret is not set; configure a PackRat API key secret so pip can install barnowl-* packages.'); print(f'::add-mask::{key}'); host = os.environ['PACKRAT_URL'].strip().rstrip('/').removeprefix('https://').removeprefix('http://'); scheme = 'http' if os.environ['PACKRAT_URL'].strip().startswith('http://') else 'https'; pathlib.Path(os.environ['GITHUB_ENV']).open('a', encoding='utf-8').write(f'PIP_EXTRA_INDEX_URL={scheme}://__token__:{key}@{host}/pypi/main/simple/\n')"
-
-      # the packages depend on each other, so install them together
-      - name: Install packages
-        run: python -m pip install -e bearpond-protocol -e "bearpond-server[dev]" -e bearpond-http -e bearpond-client pytest
-
-      - name: Run tests
-        run: python -m pytest
-
-  build-and-publish:
-    name: Build and publish Python packages
-    needs: [test]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
+        uses: quantgebra/yarddog-workflows/.github/actions/setup-packrat-pypi@main
         with:
-          fetch-depth: 0
+          packrat-url: ${{ vars.PACKRAT_URL || secrets.PACKRAT_URL }}
+          packrat-api-key: ${{ secrets.PACKRAT_API_KEY }}
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-
-      # each package carries its own copy of the license files, so a stale copy would ship the wrong text
-      - name: Check license file copies
+      - name: Check license file copies (Linux)
+        if: runner.os == 'Linux'
         run: |
           for package in bearpond-protocol bearpond-server bearpond-http bearpond-client; do
             cmp LICENSE "$package/LICENSE"
             cmp NOTICE "$package/NOTICE"
           done
 
-      - name: Install build and publish tools
-        run: python -m pip install build twine
+      - name: Install workspace packages
+        run: python -m pip install -e bearpond-protocol -e "bearpond-server[dev]" -e bearpond-http -e bearpond-client pytest build
 
-      - name: Build distributions (PR check)
-        if: "!((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))"
-        run: python scripts/ci_publish_pypi.py --dist-dir dist
+      - name: Run test suite
+        run: python -m pytest
 
-      - name: Stamp, build, and publish packages to PackRat
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        env:
-          PACKRAT_URL: https://packrat.quantelligent.ai
-          PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
-        run: python scripts/ci_publish_pypi.py --dist-dir dist --publish
+      - name: Dry-build wheels and sdists (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/dist-check"
+          for package in bearpond-protocol bearpond-server bearpond-http bearpond-client; do
+            python -m build --outdir "${RUNNER_TEMP}/dist-check" "./${package}"
+          done
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/*
-          if-no-files-found: error
-
-  build-image:
-    name: Build and publish container image
+  publish-pypi:
+    name: Publish Python packages to PackRat
     needs:
-      - test
-      - build-and-publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      digest: ${{ steps.push.outputs.digest }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - verify
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    uses: quantgebra/yarddog-workflows/.github/workflows/publish-pypi.yaml@main
+    with:
+      packages: "bearpond-protocol bearpond-server bearpond-http bearpond-client"
+      version_manifest: "bearpond-protocol/pyproject.toml"
+      python_version: "3.13"
+      packrat_url: ${{ vars.PACKRAT_URL }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
 
-      - name: Compute build version
-        id: version
-        run: |
-          base_version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("bearpond-server/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
-          rev_count="$(git rev-list --count HEAD)"
-          short_sha="$(git rev-parse --short=7 HEAD)"
-          commit_sha="$(git rev-parse HEAD)"
-          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="${base_version}-${rev_count}-${short_sha}"
-          fi
-          {
-            echo "version=${version}"
-            echo "commit=${commit_sha}"
-            echo "built_at=${built_at}"
-          } >> "$GITHUB_OUTPUT"
-          echo "BearPond build version: ${version} (commit ${commit_sha} built at ${built_at})"
-
-      - name: Prepare PackRat registry credentials
-        id: packrat
-        env:
-          PACKRAT_URL: ${{ vars.PACKRAT_URL || 'https://packrat.quantelligent.ai' }}
-          RAW_PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
-        run: |
-          trimmed="${RAW_PACKRAT_API_KEY#"${RAW_PACKRAT_API_KEY%%[![:space:]]*}"}"
-          trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
-          key="${trimmed#PACKRAT_API_KEY=}"
-          key="${key#"${key%%[![:space:]]*}"}"
-          if [[ -z "${key}" ]]; then
-            echo "ERROR: PACKRAT_API_KEY secret is not set; configure a PackRat API key secret for PyPI dependency resolution and OCI image push." >&2
-            exit 1
-          fi
-          echo "::add-mask::${key}"
-          url="${PACKRAT_URL%/}"
-          host="${url#https://}"
-          host="${host#http://}"
-          {
-            echo "url=${url}"
-            echo "registry=${host}"
-            echo "api_key=${key}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-
-      - name: Log in to PackRat OCI registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ steps.packrat.outputs.registry }}
-          username: packrat
-          password: ${{ steps.packrat.outputs.api_key }}
-
-      - name: Work out image tags and labels
-        id: metadata
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ steps.packrat.outputs.registry }}/bearpond
-          tags: |
-            type=raw,value=${{ steps.version.outputs.version }}
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-
-      - name: Build and publish the image
-        id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./docker/Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          annotations: ${{ steps.metadata.outputs.annotations }}
-          secrets: |
-            packrat_api_key=${{ steps.packrat.outputs.api_key }}
-          build-args: |
-            PACKRAT_URL=${{ steps.packrat.outputs.url }}
-            BUILD_VERSION=${{ steps.version.outputs.version }}
-            BUILD_COMMIT=${{ steps.version.outputs.commit }}
-            BUILD_TIME=${{ steps.version.outputs.built_at }}
-          cache-from: type=gha,scope=bearpond
-          cache-to: type=gha,mode=max,scope=bearpond
-
-      - name: Record OCI build provenance in PackRat
-        if: github.event_name != 'pull_request'
-        env:
-          PACKRAT_API_KEY: ${{ steps.packrat.outputs.api_key }}
-        run: |
-          npx --yes @quantgebra/packrat-cli@dev \
-            --server "${{ steps.packrat.outputs.url }}" \
-            provenance set \
-            --format oci \
-            --package bearpond \
-            --version "${{ steps.push.outputs.digest }}" \
-            --github-env
-
-  release:
-    name: Register release in YardDog
+  build-oci:
+    name: Build OCI image
     needs:
-      - build-image
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Configure YardDog endpoint
-        id: endpoint
-        env:
-          RAW_YARDDOG_URL: ${{ secrets.YARDDOG_URL || vars.YARDDOG_URL }}
-        run: |
-          url="${RAW_YARDDOG_URL%/}"
-          if [[ -n "${url}" ]]; then
-            echo "::add-mask::${RAW_YARDDOG_URL}"
-            echo "::add-mask::${url}"
-            if [[ "${url}" =~ ^https?://([^/:]+) ]]; then
-              echo "::add-mask::${BASH_REMATCH[1]}"
-            fi
-            {
-              echo "enabled=true"
-              echo "url=${url}"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
+      - verify
+      - publish-pypi
+    if: >-
+      always()
+      && needs.verify.result == 'success'
+      && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+    uses: quantgebra/yarddog-workflows/.github/workflows/build-oci.yaml@main
+    with:
+      version: ${{ needs.publish-pypi.outputs.version || format('0.0.0-pr.{0}', github.run_number) }}
+      dockerfile: "./docker/Dockerfile"
+      cache_scope: ${{ vars.PACKRAT_OCI_REPO || 'bearpond' }}
+      upload_artifact: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+      packrat_url: ${{ vars.PACKRAT_URL }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
 
-      - name: Create release in YardDog
-        if: steps.endpoint.outputs.enabled == 'true'
-        uses: quantgebra/yarddog/.github/actions/create-release@main
-        with:
-          yarddog-url: ${{ steps.endpoint.outputs.url }}
-          api-key: ${{ secrets.YARDDOG_API_KEY }}
-          project: ${{ vars.YARDDOG_PROJECT || 'BearPond to Docker' }}
-          packages: app=${{ needs.build-image.outputs.version }}
-          digests: ${{ needs.build-image.outputs.digest }}
+  publish-oci-packrat:
+    name: Publish OCI image to PackRat
+    needs:
+      - build-oci
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    uses: quantgebra/yarddog-workflows/.github/workflows/publish-oci-packrat.yaml@main
+    with:
+      version: ${{ needs.build-oci.outputs.version }}
+      artifact_name: ${{ needs.build-oci.outputs.artifact_name }}
+      oci_repository: ${{ vars.PACKRAT_OCI_REPO || 'bearpond' }}
+      packrat_url: ${{ vars.PACKRAT_URL }}
+      packrat_oci_registry: ${{ vars.PACKRAT_OCI_REGISTRY }}
+    secrets:
+      PACKRAT_URL: ${{ secrets.PACKRAT_URL }}
+      PACKRAT_OCI_REGISTRY: ${{ secrets.PACKRAT_OCI_REGISTRY }}
+      PACKRAT_API_KEY: ${{ secrets.PACKRAT_API_KEY }}
+
+  create-yarddog-release:
+    name: Register YardDog release
+    needs:
+      - publish-oci-packrat
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    uses: quantgebra/yarddog-workflows/.github/workflows/create-yarddog-release.yaml@main
+    with:
+      project: ${{ vars.YARDDOG_PROJECT || 'BearPond to Docker' }}
+      version: ${{ needs.publish-oci-packrat.outputs.version }}
+      digest: ${{ needs.publish-oci-packrat.outputs.digest }}
+      deploy_to: ${{ vars.YARDDOG_DEPLOY_TO || '' }}
+      yarddog_url: ${{ vars.YARDDOG_URL }}
+    secrets:
+      YARDDOG_URL: ${{ secrets.YARDDOG_URL }}
+      YARDDOG_API_KEY: ${{ secrets.YARDDOG_API_KEY }}
