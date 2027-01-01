@@ -11,6 +11,7 @@
 <section class="panel narrow-panel">
     <form method="post" action="/admin/roles/rules" class="stack">
         <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+        {% if page.from_repo %}<input type="hidden" name="from_repo" value="{{ page.from_repo }}">{% endif %}
         <label class="field">
             <span>Role</span>
             <select name="group_name">
@@ -37,11 +38,11 @@
                 <option value="{{ choice.value }}"{% if choice.is_selected %} selected{% endif %}>{{ choice.label }}</option>
                 {% endfor %}
             </select>
-            <small>Choose <code>every repository</code> for global access, or limit <strong>Read</strong> / <strong>Write</strong> to one repository.</small>
+            <small>{% if page.is_server_administrator %}Choose <code>every repository</code> for global access, or limit <strong>Read</strong>, <strong>Write</strong> or <strong>Administer</strong> to one repository.{% else %}Grant <strong>Read</strong>, <strong>Write</strong> or <strong>Administer</strong> on a repository you administer.{% endif %}</small>
         </label>
         <div class="row-actions">
             <button class="button primary">Add permission rule</button>
-            <a class="button" href="/admin/roles#permission-rules">Cancel</a>
+            <a class="button" href="{{ page.cancel_href }}">Cancel</a>
         </div>
     </form>
 </section>

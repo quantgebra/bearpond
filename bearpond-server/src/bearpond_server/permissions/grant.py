@@ -33,11 +33,13 @@ class Grant(BaseModel):
         subject_ids: list[str],
         catalog: permission_definition_catalog.PermissionDefinitionCatalog,
     ) -> bool:
-        # the administrator permission covers everything everywhere, and any permission covers the baseline one
-        # (someone who may do something may see it); otherwise the permission has to be the one wanted, for the subject
+        # a global administrator grant covers everything everywhere, a scoped administrator grant covers every
+        # permission on its subject, and any grant covers the baseline permission
         result: bool = False
-        if self.permission == catalog.admin_name or permission_name == catalog.baseline_name:
+        if permission_name == catalog.baseline_name:
             result = True
+        elif self.permission == catalog.admin_name:
+            result = self.subject is None or self.subject in subject_ids
         elif self.permission == permission_name:
             result = self.subject is None or self.subject in subject_ids
         return result

@@ -30,7 +30,7 @@
     <h2>Role access</h2>
     <div class="row-buttons">
         <a class="button small" href="/admin/roles/rules/new?repo={{ page.name }}">Add rule for {{ page.name }}</a>
-        <a class="button small" href="/admin/roles#permission-rules">Manage roles</a>
+        {% if page.is_server_administrator %}<a class="button small" href="/admin/roles#permission-rules">Manage roles</a>{% endif %}
     </div>
 </div>
 <div class="table-card narrow-panel">
@@ -40,7 +40,23 @@
             {% for access_row in page.role_access_rows %}
             <tr>
                 <td><span class="name-cell"><span class="tile">{% include "icons/groups.svg" %}</span>{{ access_row.role_name }}</span></td>
-                <td><div class="chips">{% for label in access_row.permission_labels %}<span class="chip">{{ label }}</span>{% endfor %}</div></td>
+                <td>
+                    {% if access_row.is_repository_scoped %}
+                    <div class="chips">
+                        {% for scoped_grant in access_row.scoped_grants %}
+                        <form method="post" action="/admin/roles/rules/delete" class="mapping">
+                            <input type="hidden" name="_csrf" value="{{ page.csrf_token }}">
+                            <input type="hidden" name="rule_index" value="{{ scoped_grant.rule_index }}">
+                            <input type="hidden" name="grant_index" value="{{ scoped_grant.grant_index }}">
+                            <input type="hidden" name="from_repo" value="{{ page.name }}">
+                            <span class="chip">{{ scoped_grant.label }}<button class="chip-remove" title="Remove {{ scoped_grant.label }} for {{ access_row.role_name }}">×</button></span>
+                        </form>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="chips">{% for label in access_row.permission_labels %}<span class="chip">{{ label }}</span>{% endfor %}</div>
+                    {% endif %}
+                </td>
                 <td>{% if access_row.is_repository_scoped %}<code>{{ page.name }}</code>{% else %}<span class="muted">every repository</span>{% endif %}</td>
             </tr>
             {% else %}

@@ -195,6 +195,21 @@ class RepositoryModel(BaseModel):
 
 
 # ======================================================================================================================
+class ScopedGrantChip(BaseModel):
+
+    # ==================================================================================================================
+    # CLASS
+    # ==================================================================================================================
+
+    # ==================================================================================================================
+    # INSTANCE
+    # ==================================================================================================================
+    label: str
+    rule_index: int
+    grant_index: int
+
+
+# ======================================================================================================================
 class RoleAccessRow(BaseModel):
 
     # ==================================================================================================================
@@ -206,6 +221,7 @@ class RoleAccessRow(BaseModel):
     # ==================================================================================================================
     role_name: str
     permission_labels: list[str]
+    scoped_grants: list[ScopedGrantChip] = []
     is_repository_scoped: bool
 
 
@@ -228,6 +244,7 @@ class RepositorySettingsModel(BaseModel):
     clone_command: str
     remote_update_hint: str
     role_access_rows: list[RoleAccessRow]
+    is_server_administrator: bool
     rename_action_path: str
     rename_value: str
     rename_error_message: str | None
@@ -534,7 +551,7 @@ class RepositoriesPage(page_resource.PageResource):
             recent_commits=recent_commits,
             commits_href=f"{repository_href}/commits",
             settings_href=f"{repository_href}/settings",
-            is_administrator=head.user.is_administrator if head.user is not None else False,
+            is_administrator=found.actor.can(server_auth.PERMISSION_ADMIN, repo_name),
         )
         return self._send("repository", head, model)
 
@@ -547,7 +564,7 @@ class RepositoriesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
+        found: token_auth_gate.RequestAuth = self._require_repository_administrator(request, services, repo_name)
         self._require_existing_repository(request, session, repo_name)
         notice_message: str | None = None
         cleaned_prior: str = renamed_from.strip()
@@ -571,7 +588,9 @@ class RepositoriesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_repository_administrator(
+            request, services, csrf_token, repo_name
+        )
         server: server_module.Server = self._require_existing_repository(request, session, repo_name)
         cleaned_new_name: str = new_name.strip()
 
@@ -626,7 +645,9 @@ class RepositoriesPage(page_resource.PageResource):
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
         session: orm.Session = Depends(dependencies.get_session, scope="function"),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_repository_administrator(
+            request, services, csrf_token, repo_name
+        )
         server: server_module.Server = self._require_existing_repository(request, session, repo_name)
 
         response: Response
@@ -852,6 +873,7 @@ class RepositoriesPage(page_resource.PageResource):
             clone_command=f"bearpond clone {base_url}/{repo_name}",
             remote_update_hint=f"bearpond remote {base_url}/<new-name>",
             role_access_rows=self._make_role_access_rows(services, repo_name),
+            is_server_administrator=found.actor.can(server_auth.PERMISSION_ADMIN),
             rename_action_path=f"{repository_href}/rename",
             rename_value=rename_value,
             rename_error_message=rename_error_message,
@@ -866,10 +888,11 @@ class RepositoriesPage(page_resource.PageResource):
     # ------------------------------------------------------------------------------------------------------------------
     def _make_role_access_rows(self, services: auth_services.AuthServices, repo_name: str) -> list[RoleAccessRow]:
         rows: list[RoleAccessRow] = []
-        for rule in services.config.rules:
+        for rule_index, rule in enumerate(services.config.rules):
             global_labels: list[str] = []
             scoped_labels: list[str] = []
-            for each_grant in rule.grants:
+            scoped_grants: list[ScopedGrantChip] = []
+            for grant_index, each_grant in enumerate(rule.grants):
                 definition: permission_definition.PermissionDefinition | None = services.config.catalog.find_definition(
                     each_grant.permission
                 )
@@ -880,6 +903,9 @@ class RepositoriesPage(page_resource.PageResource):
                 elif each_grant.subject_kind == server_auth.SUBJECT_KIND_REPOSITORY and each_grant.subject == repo_name:
                     if label not in scoped_labels:
                         scoped_labels.append(label)
+                        scoped_grants.append(
+                            ScopedGrantChip(label=label, rule_index=rule_index, grant_index=grant_index)
+                        )
             if global_labels:
                 rows.append(
                     RoleAccessRow(
@@ -893,6 +919,7 @@ class RepositoriesPage(page_resource.PageResource):
                     RoleAccessRow(
                         role_name=rule.role_name,
                         permission_labels=scoped_labels,
+                        scoped_grants=scoped_grants,
                         is_repository_scoped=True,
                     )
                 )

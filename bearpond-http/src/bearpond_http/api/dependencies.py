@@ -76,3 +76,10 @@ def require_admin(
     request: Request, services: auth_services.AuthServices = Depends(get_auth_services)
 ) -> token_auth_gate.RequestAuth:
     return get_auth_gate(request).check_api_permission(request, services, server_auth.PERMISSION_ADMIN)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def require_repository_admin(
+    request: Request, services: auth_services.AuthServices = Depends(get_auth_services)
+) -> token_auth_gate.RequestAuth:
+    return get_auth_gate(request).check_api_permission(request, services, server_auth.PERMISSION_ADMIN, "repo_name")

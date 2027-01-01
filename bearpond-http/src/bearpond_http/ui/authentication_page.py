@@ -492,7 +492,7 @@ class AuthenticationPage(page_resource.PageResource):
         admin_role_names: set[str] = set()
         for rule in config.rules:
             for each_grant in rule.grants:
-                if each_grant.permission == config.catalog.admin_name:
+                if each_grant.permission == config.catalog.admin_name and each_grant.subject is None:
                     admin_role_names.add(rule.role_name)
         local_admin_count: int = self._count_local_administrators(services, admin_role_names)
 

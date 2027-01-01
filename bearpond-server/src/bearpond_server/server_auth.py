@@ -65,7 +65,8 @@ class ServerAuth:
             permission_definition.PermissionDefinition(
                 name=PERMISSION_ADMIN,
                 label="Administer",
-                description="everything everywhere, including repositories, users, roles and providers",
+                description="administer a repository (rename, delete, role rules) or, across every repository, the entire server",
+                subject_kinds=[SUBJECT_KIND_REPOSITORY],
             ),
         ]
         return permission_definition_catalog.PermissionDefinitionCatalog(definitions, PERMISSION_ADMIN, PERMISSION_VIEW)

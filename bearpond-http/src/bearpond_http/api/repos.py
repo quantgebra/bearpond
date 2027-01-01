@@ -54,7 +54,7 @@ def create_repository(
 def rename_repository(
     repo_name: str,
     request: types.RenameRepositoryRequest,
-    found: token_auth_gate.RequestAuth = Depends(dependencies.require_admin),
+    found: token_auth_gate.RequestAuth = Depends(dependencies.require_repository_admin),
     session: orm.Session = Depends(dependencies.get_session, scope="function"),
     server: server_module.Server = Depends(dependencies.get_server),
 ) -> types.RepositoryInfo:
@@ -66,7 +66,7 @@ def rename_repository(
 @router.delete("/{repo_name}", status_code=204)
 def delete_repository(
     repo_name: str,
-    found: token_auth_gate.RequestAuth = Depends(dependencies.require_admin),
+    found: token_auth_gate.RequestAuth = Depends(dependencies.require_repository_admin),
     session: orm.Session = Depends(dependencies.get_session, scope="function"),
     server: server_module.Server = Depends(dependencies.get_server),
 ) -> None:

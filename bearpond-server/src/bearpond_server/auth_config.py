@@ -77,7 +77,7 @@ class AuthConfig:
         )
         result: bool = False
         for each_grant in grants:
-            if each_grant.permission == self.catalog.admin_name:
+            if each_grant.permission == self.catalog.admin_name and each_grant.subject is None:
                 result = True
         return result
 

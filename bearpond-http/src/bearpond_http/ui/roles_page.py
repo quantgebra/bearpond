@@ -12,6 +12,7 @@ from starlette.status import HTTP_303_SEE_OTHER
 from bearpond_server import auth_config
 from bearpond_server import auth_services
 from bearpond_server import server_auth
+from bearpond_server.permissions import actor
 from bearpond_server.permissions import grant
 from bearpond_server.permissions import grant_rule
 from bearpond_server.permissions import permission_definition
@@ -198,6 +199,9 @@ class NewRuleModel(BaseModel):
     role_choices: list[SelectChoice]
     permission_options: list[PermissionOption]
     repo_choices: list[SelectChoice]
+    is_server_administrator: bool
+    from_repo: str
+    cancel_href: str
     csrf_token: str
     error_message: str | None
 
@@ -320,10 +324,22 @@ class RolesPage(page_resource.PageResource):
         request: Request,
         role: str = Query(""),
         repo: str = Query(""),
+        from_repo: str = Query(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_administrator(request, services)
-        return self._send_new_rule_form(request, services, found, role.strip(), "", repo.strip(), None, 200)
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
+        cleaned_repo: str = repo.strip()
+        existing_repos: list[str] = dependencies.get_server(request).list_repositories(services.session)
+        is_server_admin: bool = found.actor.can(services.config.catalog.admin_name)
+        if not is_server_admin:
+            if cleaned_repo not in existing_repos or not found.actor.can(
+                services.config.catalog.admin_name, cleaned_repo
+            ):
+                raise page_resource.PageRefusedError(403, "Only administrators may see this page.")
+        origin_repo: str = from_repo.strip() or cleaned_repo
+        return self._send_new_rule_form(
+            request, services, found, role.strip(), "", cleaned_repo, origin_repo, None, 200
+        )
 
     # ------------------------------------------------------------------------------------------------------------------
     def add_grant(
@@ -333,13 +349,34 @@ class RolesPage(page_resource.PageResource):
         group_name: str = Form(""),
         permission_name: str = Form(""),
         repo_name: str = Form(""),
+        from_repo: str = Form(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        existing_repos: list[str] = dependencies.get_server(request).list_repositories(services.session)
+        is_server_admin: bool = found.actor.can(services.config.catalog.admin_name)
+        cleaned_repo_name: str = repo_name.strip()
+        if not is_server_admin:
+            if cleaned_repo_name not in existing_repos or not found.actor.can(
+                services.config.catalog.admin_name, cleaned_repo_name
+            ):
+                raise page_resource.PageRefusedError(403, "Only administrators may do this.")
+
+        cleaned_origin_repo: str = from_repo.strip()
+        verified_origin_repo: str = ""
+        if cleaned_origin_repo in existing_repos:
+            if found.actor.can(services.config.catalog.admin_name, cleaned_origin_repo):
+                verified_origin_repo = cleaned_origin_repo
+        if not verified_origin_repo:
+            if not is_server_admin:
+                verified_origin_repo = cleaned_repo_name
+
         new_grant: grant.Grant = grant.Grant(permission=permission_name)
-        if repo_name:
+        if cleaned_repo_name:
             new_grant = grant.Grant(
-                permission=permission_name, subject=repo_name, subject_kind=server_auth.SUBJECT_KIND_REPOSITORY
+                permission=permission_name,
+                subject=cleaned_repo_name,
+                subject_kind=server_auth.SUBJECT_KIND_REPOSITORY,
             )
 
         response: Response
@@ -358,7 +395,10 @@ class RolesPage(page_resource.PageResource):
             if not is_added:
                 rules.append(grant_rule.GrantRule(role_name=group_name, grants=[new_grant]))
             services.settings.replace_rules(services.session, rules)
-            response = RedirectResponse(f"{ROLES_PATH}#permission-rules", status_code=HTTP_303_SEE_OTHER)
+            redirect_target: str = f"{ROLES_PATH}#permission-rules"
+            if verified_origin_repo:
+                redirect_target = f"/repositories/{quote(verified_origin_repo)}/settings"
+            response = RedirectResponse(redirect_target, status_code=HTTP_303_SEE_OTHER)
         except auth_error.AuthError as error:
             services.session.rollback()
             response = self._send_new_rule_form(
@@ -367,7 +407,8 @@ class RolesPage(page_resource.PageResource):
                 found,
                 group_name,
                 permission_name,
-                repo_name,
+                cleaned_repo_name,
+                verified_origin_repo,
                 error.message,
                 page_resource.get_status_code(error),
             )
@@ -380,11 +421,31 @@ class RolesPage(page_resource.PageResource):
         csrf_token: str = Form("", alias="_csrf"),
         rule_index: int = Form(-1),
         grant_index: int = Form(-1),
+        from_repo: str = Form(""),
         services: auth_services.AuthServices = Depends(dependencies.get_auth_services),
     ) -> Response:
-        found: token_auth_gate.RequestAuth = self._require_form_administrator(request, services, csrf_token)
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        existing_repos: list[str] = dependencies.get_server(request).list_repositories(services.session)
+        is_server_admin: bool = found.actor.can(services.config.catalog.admin_name)
+        target_grant: grant.Grant | None = self._find_grant_at(services.config.rules, rule_index, grant_index)
+        if not is_server_admin:
+            is_allowed_repo_grant: bool = (
+                target_grant is not None
+                and target_grant.subject_kind == server_auth.SUBJECT_KIND_REPOSITORY
+                and target_grant.subject is not None
+                and found.actor.can(services.config.catalog.admin_name, target_grant.subject)
+            )
+            if not is_allowed_repo_grant:
+                raise page_resource.PageRefusedError(403, "Only administrators may do this.")
 
-        def remove() -> None:
+        cleaned_origin_repo: str = from_repo.strip()
+        verified_origin_repo: str = cleaned_origin_repo if cleaned_origin_repo in existing_repos else ""
+        if not verified_origin_repo:
+            if not is_server_admin and target_grant is not None and target_grant.subject in existing_repos:
+                verified_origin_repo = target_grant.subject or ""
+
+        response: Response
+        try:
             rules: list[grant_rule.GrantRule] = []
             for each_rule_index, rule in enumerate(services.config.rules):
                 grants: list[grant.Grant] = []
@@ -395,7 +456,29 @@ class RolesPage(page_resource.PageResource):
                     rules.append(grant_rule.GrantRule(role_name=rule.role_name, grants=grants))
             services.settings.replace_rules(services.session, rules)
 
-        return self._run_then_show_roles(services, found, remove)
+            redirect_target: str = ROLES_PATH
+            if verified_origin_repo:
+                updated_actor: actor.Actor = (
+                    services.make_actor_of_user(services.session, found.user)
+                    if found.user is not None
+                    else found.actor
+                )
+                if updated_actor.can(services.config.catalog.admin_name, verified_origin_repo):
+                    redirect_target = f"/repositories/{quote(verified_origin_repo)}/settings"
+                elif updated_actor.can(server_auth.PERMISSION_READ, verified_origin_repo):
+                    redirect_target = f"/repositories/{quote(verified_origin_repo)}"
+                else:
+                    redirect_target = "/repositories"
+            response = RedirectResponse(redirect_target, status_code=HTTP_303_SEE_OTHER)
+        except auth_error.AuthError as error:
+            services.session.rollback()
+            if is_server_admin:
+                response = self._send_roles(
+                    services, found, error.message, page_resource.get_status_code(error)
+                )
+            else:
+                raise page_resource.PageRefusedError(page_resource.get_status_code(error), error.message) from error
+        return response
 
     # ------------------------------------------------------------------------------------------------------------------
     def show_new_mapping(
@@ -650,6 +733,7 @@ class RolesPage(page_resource.PageResource):
         selected_role: str,
         selected_permission: str,
         selected_repo: str,
+        origin_repo: str,
         error_message: str | None,
         status_code: int,
     ) -> HTMLResponse:
@@ -669,26 +753,63 @@ class RolesPage(page_resource.PageResource):
                 )
                 permission_options.append(permission_option)
 
-        repo_choices: list[SelectChoice] = [
-            SelectChoice(value="", label="every repository", is_selected=selected_repo == "")
-        ]
-        for repo_name in dependencies.get_server(request).list_repositories(services.session):
-            repo_choices.append(SelectChoice(value=repo_name, label=repo_name, is_selected=repo_name == selected_repo))
+        existing_repos: list[str] = dependencies.get_server(request).list_repositories(services.session)
+        is_server_admin: bool = found.actor.can(config.catalog.admin_name)
+        repo_choices: list[SelectChoice] = []
+        if is_server_admin:
+            repo_choices.append(SelectChoice(value="", label="every repository", is_selected=selected_repo == ""))
+        for repo_name in existing_repos:
+            if is_server_admin or found.actor.can(config.catalog.admin_name, repo_name):
+                repo_choices.append(
+                    SelectChoice(value=repo_name, label=repo_name, is_selected=repo_name == selected_repo)
+                )
 
+        # keep the caller's starting context when the form was opened from a repository's settings page
+        verified_origin_repo: str = ""
+        if origin_repo in existing_repos:
+            if found.actor.can(config.catalog.admin_name, origin_repo):
+                verified_origin_repo = origin_repo
+        cancel_href: str = f"{ROLES_PATH}#permission-rules"
+        section: str = "admin-roles"
         crumbs: list[page_renderer.Crumb] = [
             page_renderer.Crumb(label="Admin"),
             page_renderer.Crumb(label="Roles", href=ROLES_PATH),
             page_renderer.Crumb(label="Add permission rule"),
         ]
-        head: page_renderer.PageHead = self._make_head(services, found, "Add permission rule", "admin-roles", crumbs)
+        if verified_origin_repo:
+            quoted_origin: str = quote(verified_origin_repo)
+            cancel_href = f"/repositories/{quoted_origin}/settings"
+            section = "repositories"
+            crumbs = [
+                page_renderer.Crumb(label="Repositories", href="/repositories"),
+                page_renderer.Crumb(label=verified_origin_repo, href=f"/repositories/{quoted_origin}"),
+                page_renderer.Crumb(label="Settings", href=cancel_href),
+                page_renderer.Crumb(label="Add permission rule"),
+            ]
+
+        head: page_renderer.PageHead = self._make_head(services, found, "Add permission rule", section, crumbs)
         model: NewRuleModel = NewRuleModel(
             role_choices=role_choices,
             permission_options=permission_options,
             repo_choices=repo_choices,
+            is_server_administrator=is_server_admin,
+            from_repo=verified_origin_repo,
+            cancel_href=cancel_href,
             csrf_token=head.user.csrf_token if head.user is not None else "",
             error_message=error_message,
         )
         return self._send("new_permission_rule", head, model, status_code)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _find_grant_at(
+        self, rules: list[grant_rule.GrantRule], rule_index: int, grant_index: int
+    ) -> grant.Grant | None:
+        result: grant.Grant | None = None
+        if 0 <= rule_index < len(rules):
+            rule: grant_rule.GrantRule = rules[rule_index]
+            if 0 <= grant_index < len(rule.grants):
+                result = rule.grants[grant_index]
+        return result
 
     # ------------------------------------------------------------------------------------------------------------------
     def _run_then_show_roles(

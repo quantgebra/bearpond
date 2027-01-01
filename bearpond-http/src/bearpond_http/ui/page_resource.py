@@ -153,6 +153,24 @@ class PageResource:
         return found
 
     # ------------------------------------------------------------------------------------------------------------------
+    def _require_repository_administrator(
+        self, request: Request, services: auth_services.AuthServices, repo_name: str
+    ) -> token_auth_gate.RequestAuth:
+        found: token_auth_gate.RequestAuth = self._require_viewer(request, services)
+        if not found.actor.can(services.config.catalog.admin_name, repo_name):
+            raise PageRefusedError(403, f"Only administrators of {repo_name} may see this page.")
+        return found
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _require_form_repository_administrator(
+        self, request: Request, services: auth_services.AuthServices, csrf_token: str, repo_name: str
+    ) -> token_auth_gate.RequestAuth:
+        found: token_auth_gate.RequestAuth = self._require_form_viewer(request, services, csrf_token)
+        if not found.actor.can(services.config.catalog.admin_name, repo_name):
+            raise PageRefusedError(403, f"Only administrators of {repo_name} may do this.")
+        return found
+
+    # ------------------------------------------------------------------------------------------------------------------
     def _make_head(
         self,
         services: auth_services.AuthServices,

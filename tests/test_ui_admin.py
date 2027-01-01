@@ -1025,3 +1025,222 @@ def test_18_an_administrator_invites_email_and_mixed_case_usernames(
         assert relogin.status_code == 303
         assert user_browser.get("/repositories").status_code == 200
 
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_19_adding_a_permission_rule_from_repository_settings_returns_to_repository_settings(
+    admin: httpx.Client
+) -> None:
+    post_form(admin, "/admin/roles/new", "/admin/roles", {"group_name": "alpha-readers"})
+
+    # opening the form from a repository's settings page links Cancel and breadcrumbs back to that settings page
+    from_repo_form: httpx.Response = admin.get("/admin/roles/rules/new?repo=alpha")
+    assert from_repo_form.status_code == 200
+    assert 'name="from_repo" value="alpha"' in from_repo_form.text
+    assert 'href="/repositories/alpha/settings">Cancel</a>' in from_repo_form.text
+    assert 'href="/repositories/alpha/settings">Settings</a>' in from_repo_form.text
+
+    # submitting from repository settings redirects back to /repositories/alpha/settings with the new rule listed
+    added_from_repo: httpx.Response = post_form(
+        admin,
+        "/admin/roles/rules/new?repo=alpha",
+        "/admin/roles/rules",
+        {
+            "group_name": "alpha-readers",
+            "permission_name": "read",
+            "repo_name": "alpha",
+            "from_repo": "alpha",
+        },
+    )
+    assert added_from_repo.status_code == 303
+    assert added_from_repo.headers["location"] == "/repositories/alpha/settings"
+    settings_after_add: httpx.Response = admin.get("/repositories/alpha/settings")
+    assert "alpha-readers" in settings_after_add.text
+
+    # validation errors preserve the repository return target across retries, while Roles-originated rules stay on Roles
+    duplicate_from_repo: httpx.Response = post_form(
+        admin,
+        "/admin/roles/rules/new?repo=alpha",
+        "/admin/roles/rules",
+        {
+            "group_name": "alpha-readers",
+            "permission_name": "read",
+            "repo_name": "alpha",
+            "from_repo": "alpha",
+        },
+    )
+    assert duplicate_from_repo.status_code == 400
+    assert 'name="from_repo" value="alpha"' in duplicate_from_repo.text
+    assert 'href="/repositories/alpha/settings">Cancel</a>' in duplicate_from_repo.text
+
+    added_from_roles: httpx.Response = post_form(
+        admin,
+        "/admin/roles/rules/new",
+        "/admin/roles/rules",
+        {"group_name": "alpha-readers", "permission_name": "write", "repo_name": "beta"},
+    )
+    assert added_from_roles.status_code == 303
+    assert added_from_roles.headers["location"] == "/admin/roles#permission-rules"
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+def test_20_a_repository_scoped_administrator_manages_only_that_repository_across_ui_and_api(
+    admin: httpx.Client, enforced_url: str
+) -> None:
+    post_form(admin, "/admin/roles/new", "/admin/roles", {"group_name": "alpha-admins"})
+    post_form(admin, "/admin/roles/new", "/admin/roles", {"group_name": "alpha-guests"})
+
+    # locate the global administrators grant to verify server-wide lockout protection with scoped admin grants present
+    roles_html: str = admin.get("/admin/roles").text
+    index_pattern: str = r'name="rule_index" value="(\d+)">\s*<input type="hidden" name="grant_index" value="(\d+)"'
+    administrators_indexes: re.Match[str] | None = None
+    for chunk in roles_html.split("<tr>"):
+        row: str = chunk.split("</tr>")[0]
+        if "administrators" in row and "rule_index" in row:
+            administrators_indexes = re.search(index_pattern, row)
+    assert administrators_indexes is not None
+
+    # grant Administer scoped solely to alpha from alpha's settings page
+    scoped_admin_grant: httpx.Response = post_form(
+        admin,
+        "/admin/roles/rules/new?repo=alpha",
+        "/admin/roles/rules",
+        {
+            "group_name": "alpha-admins",
+            "permission_name": "admin",
+            "repo_name": "alpha",
+            "from_repo": "alpha",
+        },
+    )
+    assert scoped_admin_grant.status_code == 303
+    assert scoped_admin_grant.headers["location"] == "/repositories/alpha/settings"
+
+    # a repository-scoped Administer grant on administrators still must not allow removing the global server admin grant
+    post_form(
+        admin,
+        "/admin/roles/rules/new",
+        "/admin/roles/rules",
+        {"group_name": "administrators", "permission_name": "admin", "repo_name": "alpha"},
+    )
+    refused_global_admin_delete: httpx.Response = post_form(
+        admin,
+        "/admin/roles",
+        "/admin/roles/rules/delete",
+        {"rule_index": administrators_indexes.group(1), "grant_index": administrators_indexes.group(2)},
+    )
+    assert refused_global_admin_delete.status_code == 400
+    assert "nobody who can administer" in refused_global_admin_delete.text
+
+    anna_link: str = invite(admin, "anna", ["alpha-admins"])
+    with httpx.Client(base_url=enforced_url, timeout=30.0) as anna:
+        accept_invite(anna, anna_link)
+
+        # anna sees and administers alpha, cannot see or administer beta, and has no server-wide admin access
+        repos_listing: httpx.Response = anna.get("/repositories")
+        alpha_view: httpx.Response = anna.get("/repositories/alpha")
+        alpha_settings: httpx.Response = anna.get("/repositories/alpha/settings")
+        beta_view: httpx.Response = anna.get("/repositories/beta")
+        beta_settings: httpx.Response = anna.get("/repositories/beta/settings")
+        assert repos_listing.status_code == 200
+        assert ">alpha</a>" in repos_listing.text
+        assert ">beta</a>" not in repos_listing.text
+        assert alpha_view.status_code == 200
+        assert 'href="/repositories/alpha/settings"' in alpha_view.text
+        assert 'href="/admin/roles"' not in alpha_view.text
+        assert alpha_settings.status_code == 200
+        assert 'href="/admin/roles#permission-rules">Manage roles</a>' not in alpha_settings.text
+        assert beta_view.status_code == 403
+        assert beta_settings.status_code == 403
+        assert anna.get("/admin/roles").status_code == 403
+        assert anna.get("/admin/users").status_code == 403
+        assert anna.get("/admin/auth").status_code == 403
+        assert anna.get("/admin/roles/rules/new").status_code == 403
+        assert anna.get("/admin/roles/rules/new?repo=beta").status_code == 403
+
+        # anna opens Add rule for alpha, sees only alpha in scope choices, and cannot forge global or beta grants
+        anna_rule_form: httpx.Response = anna.get("/admin/roles/rules/new?repo=alpha")
+        assert anna_rule_form.status_code == 200
+        assert '<option value="">every repository</option>' not in anna_rule_form.text
+        assert '<option value="" selected>every repository</option>' not in anna_rule_form.text
+        assert '<option value="alpha" selected>alpha</option>' in anna_rule_form.text
+        assert '<option value="beta">' not in anna_rule_form.text
+
+        forged_global: httpx.Response = post_form(
+            anna,
+            "/admin/roles/rules/new?repo=alpha",
+            "/admin/roles/rules",
+            {"group_name": "alpha-guests", "permission_name": "read", "repo_name": ""},
+        )
+        forged_beta: httpx.Response = post_form(
+            anna,
+            "/admin/roles/rules/new?repo=alpha",
+            "/admin/roles/rules",
+            {"group_name": "alpha-guests", "permission_name": "read", "repo_name": "beta"},
+        )
+        granted_guest: httpx.Response = post_form(
+            anna,
+            "/admin/roles/rules/new?repo=alpha",
+            "/admin/roles/rules",
+            {"group_name": "alpha-guests", "permission_name": "read", "repo_name": "alpha", "from_repo": "alpha"},
+        )
+        assert forged_global.status_code == 403
+        assert forged_beta.status_code == 403
+        assert granted_guest.status_code == 303
+        assert granted_guest.headers["location"] == "/repositories/alpha/settings"
+
+        # anna removes alpha-guests' scoped grant right from /repositories/alpha/settings, while global delete is refused
+        settings_with_guest: str = anna.get("/repositories/alpha/settings").text
+        guest_chip_match: re.Match[str] | None = re.search(
+            r'name="rule_index" value="(\d+)">\s*'
+            r'<input type="hidden" name="grant_index" value="(\d+)">\s*'
+            r'<input type="hidden" name="from_repo" value="alpha">\s*'
+            r'<span class="chip">Read<button class="chip-remove" title="Remove Read for alpha-guests">',
+            settings_with_guest,
+        )
+        assert guest_chip_match is not None
+        forged_delete_global: httpx.Response = post_form(
+            anna,
+            "/repositories/alpha/settings",
+            "/admin/roles/rules/delete",
+            {"rule_index": "0", "grant_index": "0", "from_repo": "alpha"},
+        )
+        removed_guest: httpx.Response = post_form(
+            anna,
+            "/repositories/alpha/settings",
+            "/admin/roles/rules/delete",
+            {
+                "rule_index": guest_chip_match.group(1),
+                "grant_index": guest_chip_match.group(2),
+                "from_repo": "alpha",
+            },
+        )
+        assert forged_delete_global.status_code == 403
+        assert removed_guest.status_code == 303
+        assert removed_guest.headers["location"] == "/repositories/alpha/settings"
+        assert "alpha-guests" not in anna.get("/repositories/alpha/settings").text
+
+        # anna renames alpha via Web UI (preserving her scoped admin grant) and via REST API with an API key
+        ui_renamed: httpx.Response = post_form(
+            anna,
+            "/repositories/alpha/settings",
+            "/repositories/alpha/rename",
+            {"new_name": "alpha-managed"},
+        )
+        assert ui_renamed.status_code == 303
+        assert anna.get("/repositories/alpha-managed/settings").status_code == 200
+
+        created_key_page: httpx.Response = post_form(
+            anna, "/account/keys/new", "/account/keys", {"key_name": "anna-cli"}
+        )
+        token_match: re.Match[str] | None = re.search(r'class="copy-field" value="(bp_[^"]+)"', created_key_page.text)
+        assert token_match is not None
+        api_headers: dict[str, str] = {"Authorization": f"Bearer {token_match.group(1)}"}
+
+    with httpx.Client(base_url=enforced_url, headers=api_headers, timeout=30.0) as anna_api:
+        assert anna_api.post("/repos", json={"name": "gamma"}).status_code == 403
+        assert anna_api.patch("/repos/beta", json={"name": "beta-hijack"}).status_code == 403
+        assert anna_api.delete("/repos/beta").status_code == 403
+        assert anna_api.patch("/repos/alpha-managed", json={"name": "alpha-final"}).status_code == 200
+        assert anna_api.delete("/repos/alpha-final").status_code == 204
+
+
+

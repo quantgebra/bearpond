@@ -60,7 +60,7 @@ When `auth.mode: enforced` is active:
   bearpond-http auth --config-dir /path/to/config reset-link alice
   ```
 - **Permissions & default roles:**
-  - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (create and delete repositories, manage users/roles/rules/providers).
+  - `view` (baseline visibility), `read` (global or per-repository), `write` (global or per-repository; commit & revert), `admin` (global across the entire server, or per-repository to rename, delete, and manage role rules on that repository).
   - Default roles: `viewers` (`read` all), `writers` (`read` + `write` all), `administrators` (`admin`).
   - Administrators create repositories at `/repositories/new` (or REST `POST /repos`), rename or delete repositories from `/repositories/<repo_name>/settings` (or REST `PATCH /repos/<repo_name>` and `DELETE /repos/<repo_name>`; existing local clones repoint via `bearpond remote <server>/<new_name>`), configure OIDC providers (`/admin/auth/providers/new`), dry-run OIDC claim inspection, and local login/session settings at `/admin/auth` (`-> /auth/oidc/<provider>/inspect`), manage roles (`/admin/roles/new`, `/admin/roles/<name>/edit`), global or per-repository grant rules (`/admin/roles/rules/new`), and OIDC group mappings (`/admin/roles/mappings/new`) from `/admin/roles`, invite users (`/admin/users/invite`) and edit user roles (`/admin/users/<id>/roles`) from `/admin/users`, view MCP & agent skill installation snippets at `/llm-tools`, and create service accounts (`/account/keys/service-accounts/new`) + `bp_...` API keys (`/account/keys/new`) from `/account/keys`.
 
